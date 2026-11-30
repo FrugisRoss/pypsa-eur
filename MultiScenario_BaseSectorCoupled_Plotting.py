@@ -505,7 +505,7 @@ def plot_co2_stored_balance_maps(
     cbar.outline.set_edgecolor("None")
     # Unit on its own line, as in the heatmaps.
     cbar.set_label(
-        f"CO₂ sequestration potential\n[{unit}CO₂/year]", labelpad=8, fontsize=cbar_label_size
+        f"CO₂ sequestration potential\n[{unit}CO₂/a]", labelpad=8, fontsize=cbar_label_size
     )
     cbar.ax.tick_params(labelsize=cbar_tick_size)
 
@@ -539,7 +539,7 @@ def plot_co2_stored_balance_maps(
     if len(legend_sizes) > 0:
         size_legend = lax.legend(
             [Wedge((0, 0), r, 0, 180, facecolor="#666", edgecolor="None") for r in legend_radii],
-            [f"{s} {unit}/year" for s in legend_sizes],
+            [f"{s} {unit}/a" for s in legend_sizes],
             handler_map={Wedge: HandlerSemicircle()},
             bbox_to_anchor=(0, 1),
             title="Circle size",
@@ -803,18 +803,18 @@ balance_cases = [("Iberian Peninsula", n_iberian), ("North Sea Area", n_nordics)
 # 'co2' is the atmosphere: its own segment is the net emissions, equal to the
 # CO2Limit constraint as it is binding in both networks (CO₂ emissions cap)
 balance_co2 = plot_balance_bars(
-    balance_cases, "co2", "CO₂ balance [MtCO₂/year]",
+    balance_cases, "co2", "CO₂ balance [MtCO₂/a]",
     legend_titles=("Positive Emissions", "Negative Emissions"),
     save_path=PICTURES_DIR / "BaseCases_CO2Balance.pdf",
 )
 
 #%%
 balance_methanol = plot_balance_bars(
-    balance_cases, "methanol", "Methanol balance [TWh/year]",
+    balance_cases, "methanol", "Methanol balance [TWh/a]",
     save_path=PICTURES_DIR / "BaseCases_MethanolBalance.pdf",
 )
 balance_oil = plot_balance_bars(
-    balance_cases, "oil", "Oil balance [TWh/year]",
+    balance_cases, "oil", "Oil balance [TWh/a]",
     save_path=PICTURES_DIR / "BaseCases_OilBalance.pdf",
 )
 
