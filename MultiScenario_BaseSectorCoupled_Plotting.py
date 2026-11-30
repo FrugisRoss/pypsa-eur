@@ -49,10 +49,10 @@ label_to_colors = {
     'Sabatier renewable cluster': '#debf12',
     'electricity renewable cluster both': "#BEBBFA",
 
-    'industry methanol': "#5aae61",
+    'industry methanol': "#2a403c",
 
     'DAC': "#b93af0",
-    'SMR CC': "#6b3a1f",
+    'SMR CC': "#391e45",
     'biogas to gas CC': "#8b4513",
     'gas for industry CC': "#5c3317",
     'process emissions CC': "#0d0d0d",
