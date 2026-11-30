@@ -20,6 +20,7 @@ import seaborn as sns
 import plotly.express as px
 import plotly.graph_objects as go
 import re
+import textwrap
 import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 from matplotlib import font_manager
@@ -225,12 +226,73 @@ def curtailment_share_cluster(n) -> float:
     return float(np.clip(curtailed_share, 0.0, 1.0)) * 100
 
 
+def installed_potential_share_cluster(n) -> float:
+    """
+    Installed share of the renewable potential of the industrial clusters [%]
+    for a single loaded network:
+
+        p_nom_opt (solar + onwind + 1.151 * solar-hsat) / p_nom_max (solar + onwind)
+
+    solar and solar-hsat share the same land, 1.151 is the land use of solar-hsat
+    relative to solar: the ratio of their capacity_per_sqkm (5.1 / 4.43) in the
+    config stored in the network, as in add_solar_potential_constraints of
+    solve_network.py.
+    """
+    generators = n.generators[n.generators.index.str.contains("renewable cluster")]
+    p_nom_opt = generators.groupby("carrier").p_nom_opt.sum()
+    p_nom_max = generators.groupby("carrier").p_nom_max.sum()
+
+    renewable = n.meta["renewable"]
+    hsat_land_use = (
+        renewable["solar"]["capacity_per_sqkm"]
+        / renewable["solar-hsat"]["capacity_per_sqkm"]
+    )
+
+    installed = (
+        p_nom_opt.get("solar", 0)
+        + p_nom_opt.get("onwind", 0)
+        + hsat_land_use * p_nom_opt.get("solar-hsat", 0)
+    )
+    potential = p_nom_max.get("solar", 0) + p_nom_max.get("onwind", 0)
+    if potential <= 0:
+        return 0.0
+    return installed / potential * 100
+
+
+def co2_captured_share_cluster(n) -> float:
+    """
+    CO2 captured by the DAC of the industrial clusters, as a share of the CO2
+    leaving the '{node} co2 stored' and '{node} co2 stored renewable cluster'
+    buses of all the nodes [%], for a single loaded network.
+
+    The captured CO2 is p3 of the "... DAC renewable cluster" links (p1 is their
+    heat consumption). The CO2 leaving is the sum of the positive p of the links
+    at those buses.
+    """
+    weights = n.snapshot_weightings.generators
+
+    leaving = 0.0
+    for col in n.links.columns[n.links.columns.str.fullmatch(r"bus\d+")]:
+        links = n.links.index[n.links[col].fillna("").str.endswith(
+            (" co2 stored", " co2 stored renewable cluster")
+        )]
+        flows = n.links_t[f"p{col[3:]}"]
+        flows = flows[flows.columns.intersection(links)].clip(lower=0)
+        leaving += flows.multiply(weights, axis=0).sum().sum() / 1e6  # Mtons
+
+    if leaving <= 0:
+        return 0.0
+    return co2_captured_cluster(n) / leaving * 100
+
+
 # Column name -> function computing that column from a single loaded network.
 NETWORK_METRICS = {
     "CO₂ Captured Cluster [Mtons/year]": co2_captured_cluster,
     "CO₂ Price [€/ton]": co2_marginal_price,
     "Renewable Capacity Cluster [GW]": renewable_capacity_cluster,
     "Share of Curtailment in the Cluster[%]": curtailment_share_cluster,
+    "Installed Share of Cluster Renewable Potential [%]": installed_potential_share_cluster,
+    "Share of the CO2 Captured Inside the Cluster [%]": co2_captured_share_cluster,
 }
 
 
@@ -535,6 +597,7 @@ def plot_heatmap_grid_two_regions(
     title2,
     cr_range=None,
     axis_range=None,
+    axis_title=None,
     main_title=None,
     region_col="region",
 ):
@@ -544,6 +607,7 @@ def plot_heatmap_grid_two_regions(
     color scale and has its own colorbar, labelled with the metric name.
 
     value_cols: list of (value_col, cmap) tuples, one per row.
+    axis_title: label of the y-axes, by default the name of ``axis``.
     The other arguments are the same as in plot_heatmap_two_regions.
     """
     wildcard_cols = ["CR", "BUYcap", "SELLcap", "BOTHcap"]
@@ -600,8 +664,8 @@ def plot_heatmap_grid_two_regions(
             for ax, pivot, title in [(ax1, pivot1, title1), (ax2, pivot2, title2)]:
                 ax.invert_yaxis()
                 ax.grid(False)
-                ax.set_xlabel("CR", fontsize=label_size, fontstyle="italic")
-                ax.set_ylabel(axis, fontsize=label_size, fontstyle="italic")
+                ax.set_xlabel("Cost Reduction", fontsize=label_size)
+                ax.set_ylabel(axis_title or axis, fontsize=label_size)
                 ax.set_xticklabels(pct_labels(pivot.columns), fontsize=tick_size)
                 ax.set_yticklabels(pct_labels(pivot.index), fontsize=tick_size, rotation=0)
                 # Region names only once, as column headers above the first row.
@@ -610,9 +674,12 @@ def plot_heatmap_grid_two_regions(
 
             cax.grid(False)
             cax.tick_params(labelsize=cbar_tick_size)
-            # Unit on its own line so the label fits the shorter rows.
+            # Unit on its own line and long names wrapped so the label fits the
+            # shorter rows.
+            name, sep, unit = value_col.partition(" [")
             cax.set_ylabel(
-                value_col.replace(" [", "\n["), rotation=90, labelpad=8, fontsize=cbar_label_size
+                textwrap.fill(name, 36) + (f"\n[{unit}" if sep else ""),
+                rotation=90, labelpad=8, fontsize=cbar_label_size,
             )
 
         fig.tight_layout()
@@ -3275,19 +3342,20 @@ for value_col, cmap in [
 # metric, one column per region.
 
 VALUE_COLS = [
-    # ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
-    # ("CO₂ Price [€/ton]", "Reds"),
-    # ("Renewable Capacity Cluster [GW]", "Greens"),
-     ("Share of Curtailment in the Cluster[%]", YELLOWS),
+     ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
+    #  ("CO₂ Price [€/ton]", "Reds"),
+     ("Renewable Capacity Cluster [GW]", "Greens"),
+    #  ("Share of Curtailment in the Cluster[%]", YELLOWS),
+    #  ("Installed Share of Cluster Renewable Potential [%]", "Blues"),
+    #  ("Share of the CO2 Captured Inside the Cluster [%]", "Oranges"),
 ]
 
 
 
-#%%
-for axis, fixed, axis_range in [
-    ("BUYcap", {"SELLcap": 0, "BOTHcap": 0}, (0, 1)),
-    ("SELLcap", {"BUYcap": 0, "BOTHcap": 0}, (0, 0.5)),
-    ("BOTHcap", {"BUYcap": 0, "SELLcap": 0}, (0, 0.5)),
+for axis, fixed, axis_range, axis_title in [
+    ("BUYcap", {"SELLcap": 0, "BOTHcap": 0}, (0, 1), "Buy Capacity"),
+    ("SELLcap", {"BUYcap": 0, "BOTHcap": 0}, (0, 0.5), "Sell Capacity"),
+    ("BOTHcap", {"BUYcap": 0, "SELLcap": 0}, (0, 0.5), "Bidirectional Capacity"),
 ]:
     fig, axes = plot_heatmap_grid_two_regions(
         df_all,
@@ -3300,9 +3368,108 @@ for axis, fixed, axis_range in [
         title2=REGION_NORDIC,
         cr_range=None,
         axis_range=axis_range,
-        main_title=", ".join(f"{k}={v:.0%}" for k, v in fixed.items()),
+        axis_title=axis_title,
+    )
+    fig.savefig(PICTURES_DIR / f"heatmap_{axis}.pdf", bbox_inches="tight")
+    plt.show()
+
+
+VALUE_COLS = [
+    #  ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
+    #  ("CO₂ Price [€/ton]", "Reds"),
+    #  ("Renewable Capacity Cluster [GW]", "Greens"),
+     ("Share of Curtailment in the Cluster[%]", YELLOWS),
+    #  ("Installed Share of Cluster Renewable Potential [%]", "Blues"),
+    #  ("Share of the CO2 Captured Inside the Cluster [%]", "Oranges"),
+]
+
+
+
+for axis, fixed, axis_range, axis_title in [
+    ("BUYcap", {"SELLcap": 0, "BOTHcap": 0}, (0, 1), "Buy Capacity"),
+    ("SELLcap", {"BUYcap": 0, "BOTHcap": 0}, (0, 0.5), "Sell Capacity"),
+    ("BOTHcap", {"BUYcap": 0, "SELLcap": 0}, (0, 0.5), "Bidirectional Capacity"),
+]:
+    fig, axes = plot_heatmap_grid_two_regions(
+        df_all,
+        REGION_IBERIAN,
+        REGION_NORDIC,
+        axis=axis,
+        fixed=fixed,
+        value_cols=VALUE_COLS,
+        title1=REGION_IBERIAN,
+        title2=REGION_NORDIC,
+        cr_range=None,
+        axis_range=axis_range,
+        axis_title=axis_title,
     )
     fig.savefig(PICTURES_DIR / f"heatmap_curtailment_{axis}.pdf", bbox_inches="tight")
+    plt.show()
+
+
+VALUE_COLS = [
+    #  ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
+     ("CO₂ Price [€/ton]", "Reds"),
+    #  ("Renewable Capacity Cluster [GW]", "Greens"),
+    #  ("Share of Curtailment in the Cluster[%]", YELLOWS),
+    #  ("Installed Share of Cluster Renewable Potential [%]", "Blues"),
+    #  ("Share of the CO2 Captured Inside the Cluster [%]", "Oranges"),
+]
+
+
+
+for axis, fixed, axis_range, axis_title in [
+    ("BUYcap", {"SELLcap": 0, "BOTHcap": 0}, (0, 1), "Buy Capacity"),
+    ("SELLcap", {"BUYcap": 0, "BOTHcap": 0}, (0, 0.5), "Sell Capacity"),
+    ("BOTHcap", {"BUYcap": 0, "SELLcap": 0}, (0, 0.5), "Bidirectional Capacity"),
+]:
+    fig, axes = plot_heatmap_grid_two_regions(
+        df_all,
+        REGION_IBERIAN,
+        REGION_NORDIC,
+        axis=axis,
+        fixed=fixed,
+        value_cols=VALUE_COLS,
+        title1=REGION_IBERIAN,
+        title2=REGION_NORDIC,
+        cr_range=None,
+        axis_range=axis_range,
+        axis_title=axis_title,
+    )
+    fig.savefig(PICTURES_DIR / f"heatmap_co2price_{axis}.pdf", bbox_inches="tight")
+    plt.show()
+
+VALUE_COLS = [
+    #  ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
+    #  ("CO₂ Price [€/ton]", "Reds"),
+    #  ("Renewable Capacity Cluster [GW]", "Greens"),
+    #  ("Share of Curtailment in the Cluster[%]", YELLOWS),
+     ("Share of the CO2 Captured Inside the Cluster [%]", "Purples"),
+     ("Installed Share of Cluster Renewable Potential [%]", "Greens"),
+     
+]
+
+
+
+for axis, fixed, axis_range, axis_title in [
+    ("BUYcap", {"SELLcap": 0, "BOTHcap": 0}, (0, 1), "Buy Capacity"),
+    ("SELLcap", {"BUYcap": 0, "BOTHcap": 0}, (0, 0.5), "Sell Capacity"),
+    ("BOTHcap", {"BUYcap": 0, "SELLcap": 0}, (0, 0.5), "Bidirectional Capacity"),
+]:
+    fig, axes = plot_heatmap_grid_two_regions(
+        df_all,
+        REGION_IBERIAN,
+        REGION_NORDIC,
+        axis=axis,
+        fixed=fixed,
+        value_cols=VALUE_COLS,
+        title1=REGION_IBERIAN,
+        title2=REGION_NORDIC,
+        cr_range=None,
+        axis_range=axis_range,
+        axis_title=axis_title,
+    )
+    fig.savefig(PICTURES_DIR / f"heatmap_{axis}_perspectives.pdf", bbox_inches="tight")
     plt.show()
 
 #%%
