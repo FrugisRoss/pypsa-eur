@@ -49,6 +49,8 @@ label_to_colors = {
     'Sabatier renewable cluster': '#debf12',
     'electricity renewable cluster both': "#BEBBFA",
 
+    'industry methanol': "#5aae61",
+
     'DAC': "#b93af0",
     'SMR CC': "#6b3a1f",
     'biogas to gas CC': "#8b4513",
@@ -222,7 +224,7 @@ def plot_co2_stored_balance_maps(
     cases,
     config_plotting,
     label_to_colors,
-    circle_scale=0.009,
+    circle_scale=0.011,
     legend_sizes=None,
     fig_width=10.5,
     supply_ncol=2,
@@ -409,8 +411,8 @@ def plot_co2_stored_balance_maps(
             cmap=potential_cmap,
             vmin=vmin,
             vmax=vmax,
-            edgecolor="None",
-            linewidth=0,
+            edgecolor="lightgrey",
+            linewidth=0.3,
             zorder=0.5,
             missing_kwds={
                 "color": "none",
@@ -604,13 +606,24 @@ def plot_co2_stored_balance_maps(
 # Balance of a bus carrier: one stacked bar per region, one segment per
 # technology. Segments above zero supply the carrier, segments below zero
 # withdraw it.
-@mpl.rc_context({"font.family": MAP_FONTS})
-def plot_balance_bars(cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=0.5, save_path=None):
+@mpl.rc_context({"font.family": MAP_FONTS, "hatch.linewidth": 0.8})
+def plot_balance_bars(
+    cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=0.5, min_label=20,
+    legend_titles=("Supply", "Consumption"), save_path=None,
+):
     """
     cases: list of (title, pypsa.Network), one bar each.
     unit_conversion: divides the balance (1e6: tCO2 -> MtCO2, MWh -> TWh).
     min_size: technologies below this value (after conversion) in all the
         cases are left out.
+
+    min_label: only the segments larger than this value (after conversion) are
+        labelled with it.
+    legend_titles: titles of the legends of the segments above and below zero.
+
+    The 'co2' carrier (atmosphere) is drawn as a light pink segment with
+    diagonal lines and labelled 'CO₂ emissions cap', on its own at the bottom of
+    the legend.
     """
     balance = pd.DataFrame(
         {
@@ -633,9 +646,21 @@ def plot_balance_bars(cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=
     aliases = {"Combined-Cycle Gas": "CCGT", "Open-Cycle Gas": "OCGT"}
     colors = {c: tech_colors.get(aliases.get(c, c), "lightgrey") for c in balance.index}
 
+    # the emissions cap is not a technology: light pink with diagonal lines
+    cap_color = "#e75480"
+    colors["co2"] = "#fadde6"
+    display_names = {"co2": "CO₂ emissions cap"}
+
+    def segment_style(c):
+        if c == "co2":
+            # no outline (the edge colour is the one of the diagonal lines), as it
+            # would make the segment look wider than the others
+            return {"facecolor": colors[c], "edgecolor": cap_color, "hatch": "///", "linewidth": 0}
+        return {"facecolor": colors[c], "edgecolor": "white", "linewidth": 0.2}
+
     # one panel per bar and a last one holding the legend
     n_bars = len(cases)
-    fig, axes = plt.subplots(1, n_bars + 1, figsize=(10.5, 5), width_ratios=[1] * n_bars + [2])
+    fig, axes = plt.subplots(1, n_bars + 1, figsize=(10.5, 6), width_ratios=[1] * n_bars + [2])
 
     for ax, title in zip(axes, balance.columns):
         values = balance[title]
@@ -644,10 +669,8 @@ def plot_balance_bars(cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=
         withdrawal = values[values < 0].iloc[::-1]
         for stack in [supply, withdrawal]:
             bottom = stack.cumsum().shift(fill_value=0)
-            ax.bar(
-                0, stack.values, bottom=bottom.values, width=0.6,
-                color=[colors[c] for c in stack.index], edgecolor="white", linewidth=0.3,
-            )
+            for c, value in stack.items():
+                ax.bar(0, value, bottom=bottom[c], width=0.7, **segment_style(c))
 
         ax.axhline(0, color="black", linewidth=0.8)
         ax.set_xlim(-0.6, 0.6)
@@ -655,8 +678,12 @@ def plot_balance_bars(cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=
         ax.set_title(title, fontsize=15)
         ax.set_ylabel(ylabel, fontsize=12)
         ax.tick_params(labelsize=10)
+        # horizontal lines behind the bars and a frame around the plot area
+        ax.set_axisbelow(True)
         ax.grid(False)
-        ax.spines[["top", "right", "bottom"]].set_visible(False)
+        ax.grid(True, axis="y", color="lightgrey", linewidth=0.5, linestyle="-")
+        ax.set_facecolor("white")
+        ax.spines[:].set(visible=True, color="darkgrey", linewidth=0.8)
 
     # same y-axis on all the bars, labelled only on the first one
     bar_axes = axes[:n_bars]
@@ -668,21 +695,61 @@ def plot_balance_bars(cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=
         ax.tick_params(labelleft=False)
 
     axes[-1].axis("off")
-    axes[-1].legend(
-        [Patch(facecolor=colors[c], edgecolor="None") for c in balance.index],
-        balance.index,
-        loc="center left",
-        borderaxespad=0,
-        ncol=2 if len(balance) > 12 else 1,
-        frameon=False,
-        fontsize=9,
-        handlelength=1.0,
-        handleheight=1.0,
-        handletextpad=0.4,
-        columnspacing=1.2,
-    )
-
     fig.tight_layout()
+
+    # value inside the segments larger than min_label
+    for ax in bar_axes:
+        for bar in ax.patches:
+            value = bar.get_height()
+            if abs(value) <= min_label:
+                continue
+            face = np.array(bar.get_facecolor())
+            rgb = face[:3] * face[3] + (1 - face[3])  # as seen on white
+            is_cap = bar.get_hatch() is not None
+            ax.text(
+                0, bar.get_y() + value / 2, f"{abs(value):.0f}",
+                ha="center", va="center_baseline", fontsize=7,
+                color="black" if rgb @ [0.299, 0.587, 0.114] > 0.5 else "white",
+                # keeps the number readable on the diagonal lines
+                bbox={"facecolor": "white", "edgecolor": "none", "pad": 1} if is_cap else None,
+            )
+
+    # one legend per side of the bars, largest first, and the emissions cap on
+    # its own at the bottom
+    lax = axes[-1]
+    total = balance.sum(axis=1)
+    techs = total.drop("co2", errors="ignore")
+    y = 1
+    for legend_title, carriers in [
+        (legend_titles[0], techs[techs > 0].index),
+        (legend_titles[1], techs[techs <= 0].index[::-1]),
+        (None, total.index.intersection(["co2"])),
+    ]:
+        if len(carriers) == 0:
+            continue
+        legend = lax.legend(
+            [Patch(**segment_style(c)) for c in carriers],
+            [display_names.get(c, c) for c in carriers],
+            title=legend_title,
+            title_fontproperties={"weight": "bold", "size": 10},
+            alignment="left",
+            loc="upper left",
+            bbox_to_anchor=(0, y),
+            borderaxespad=0,
+            borderpad=0,
+            ncol=2 if len(carriers) > 10 else 1,
+            frameon=False,
+            fontsize=9,
+            handlelength=1.4,
+            handleheight=1.0,
+            handletextpad=0.5,
+            columnspacing=1.2,
+        )
+        lax.add_artist(legend)
+        # the next legend goes below this one (height measured once drawn)
+        fig.canvas.draw()
+        y -= legend.get_window_extent().height / lax.get_window_extent().height + 0.05
+
     if save_path is not None:
         fig.savefig(save_path, bbox_inches="tight")
     plt.show()
@@ -693,8 +760,8 @@ def plot_balance_bars(cases, bus_carrier, ylabel, unit_conversion=1e6, min_size=
 #%%
 config_plotting = yaml.safe_load(Path("config/plotting.default.yaml").read_text())
 
-fn_nordics = r'results/Noridcs100_2035_industrial_clusters_all3h/all/networks/base_s_100__3h_2035.nc'
-fn_iberian = r'results/Iberic40_2035_industrial_clusters_all3h/all/networks/base_s_40__3h_2035.nc'
+fn_nordics = r'results/Noridcs100_2035_industrial_clusters_all3h_newlinkcap/all/networks/base_s_100_lv1.0_3h_2035.nc'
+fn_iberian = r'results/Iberic40_2035_industrial_clusters_all3h_newlinkcap/all/networks/base_s_40_lv1.0_3h_2035.nc'
 
 n_nordics = pypsa.Network(fn_nordics)
 n_iberian = pypsa.Network(fn_iberian)
@@ -720,7 +787,7 @@ bus_sizes, regions_potential = plot_co2_stored_balance_maps(
             "regions": regions_nordics,
             # Germany, Denmark, UK, Netherlands, Sweden and Norway
             "boundaries": [-10, 25, 47, 71.5],
-            "title": "Nordic Countries",
+            "title": "North Sea Area",
         },
     ],
     config_plotting,
@@ -731,13 +798,17 @@ bus_sizes, regions_potential = plot_co2_stored_balance_maps(
 
 
 #%%
-balance_cases = [("Iberian Peninsula", n_iberian), ("Nordic Countries", n_nordics)]
+balance_cases = [("Iberian Peninsula", n_iberian), ("North Sea Area", n_nordics)]
 
-# 'co2' is the atmosphere: its own segment is the net emissions
+# 'co2' is the atmosphere: its own segment is the net emissions, equal to the
+# CO2Limit constraint as it is binding in both networks (CO₂ emissions cap)
 balance_co2 = plot_balance_bars(
     balance_cases, "co2", "CO₂ balance [MtCO₂/year]",
+    legend_titles=("Positive Emissions", "Negative Emissions"),
     save_path=PICTURES_DIR / "BaseCases_CO2Balance.pdf",
 )
+
+#%%
 balance_methanol = plot_balance_bars(
     balance_cases, "methanol", "Methanol balance [TWh/year]",
     save_path=PICTURES_DIR / "BaseCases_MethanolBalance.pdf",
