@@ -259,15 +259,12 @@ def installed_potential_share_cluster(n) -> float:
     return installed / potential * 100
 
 
-def co2_captured_share_cluster(n) -> float:
+def co2_captured_total(n) -> float:
     """
-    CO2 captured by the DAC of the industrial clusters, as a share of the CO2
-    leaving the '{node} co2 stored' and '{node} co2 stored renewable cluster'
-    buses of all the nodes [%], for a single loaded network.
-
-    The captured CO2 is p3 of the "... DAC renewable cluster" links (p1 is their
-    heat consumption). The CO2 leaving is the sum of the positive p of the links
-    at those buses.
+    Total CO2 captured [Mt/a] for a single loaded network: the CO2 leaving the
+    '{node} co2 stored' and '{node} co2 stored renewable cluster' buses, as the
+    sum of the positive p of the links at those buses over all the nodes and
+    over all the snapshots (weighted by snapshot_weightings).
     """
     weights = n.snapshot_weightings.generators
 
@@ -278,21 +275,18 @@ def co2_captured_share_cluster(n) -> float:
         )]
         flows = n.links_t[f"p{col[3:]}"]
         flows = flows[flows.columns.intersection(links)].clip(lower=0)
-        leaving += flows.multiply(weights, axis=0).sum().sum() / 1e6  # Mtons
-
-    if leaving <= 0:
-        return 0.0
-    return co2_captured_cluster(n) / leaving * 100
+        leaving += flows.multiply(weights, axis=0).sum().sum()
+    return leaving / 1e6
 
 
 # Column name -> function computing that column from a single loaded network.
 NETWORK_METRICS = {
-    "CO₂ Captured Cluster [Mtons/year]": co2_captured_cluster,
+    "CO₂ Captured in the Clusters [Mt/a]": co2_captured_cluster,
     "CO₂ Price [€/ton]": co2_marginal_price,
-    "Renewable Capacity Cluster [GW]": renewable_capacity_cluster,
-    "Share of Curtailment in the Cluster[%]": curtailment_share_cluster,
-    "Installed Share of Cluster Renewable Potential [%]": installed_potential_share_cluster,
-    "Share of the CO2 Captured Inside the Cluster [%]": co2_captured_share_cluster,
+    "Renewable Capacity in the Clusters [GW]": renewable_capacity_cluster,
+    "Share of Curtailment in the Clusters [%]": curtailment_share_cluster,
+    "Share of Installed Cluster Renewable Potential [%]": installed_potential_share_cluster,
+    "Total CO₂ Captured [Mt/a]": co2_captured_total,
 }
 
 
@@ -2129,7 +2123,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
     plot_cluster_electricity_balance_price_map_combinations with
     color_mode="none" and show_branches=False) for several combinations of
     several regions in one figure: one column per region (in the order of
-    ``region_cases``, e.g. Iberian Peninsula on the left and Nordic Countries
+    ``region_cases``, e.g. Iberian Peninsula on the left and North Sea Area
     on the right), one row per combination.
 
     Same layout and fonts as plot_co2_stored_balance_maps of
@@ -3227,7 +3221,7 @@ YELLOWS = mcolors.LinearSegmentedColormap.from_list(
 )
 
 REGION_IBERIAN = "Iberian Peninsula"
-REGION_NORDIC = "Nordic Countries"
+REGION_NORDIC = "North Sea Area"
 
 df_iberian = load_metrics_df(iberian_networks_folder, region=REGION_IBERIAN)
 df_nordic = load_metrics_df(nordic_networks_folder, region=REGION_NORDIC)
@@ -3240,21 +3234,21 @@ df = df_iberian
 
 #%%
 
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Captured Cluster [Mtons/year]", "Purples", cr_range=None, buycap_range=(0, 1), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Captured Cluster [Mtons/year]", "Purples", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Captured Cluster [Mtons/year]", "Purples", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Captured in the Clusters [Mt/a]", "Purples", cr_range=None, buycap_range=(0, 1), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Captured in the Clusters [Mt/a]", "Purples", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Captured in the Clusters [Mt/a]", "Purples", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
 
 fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, buycap_range=(0, 1), title="CO₂ Marginal Price [€/ton]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
 fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Marginal Price [€/ton]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
 fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Marginal Price [€/ton]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
 
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Renewable Capacity Cluster [GW]", "Greens", cr_range=None, buycap_range=(0, 1), title="Renewable Capacity in Clusters [GW]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Renewable Capacity Cluster [GW]", "Greens", cr_range=None, sellcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Renewable Capacity Cluster [GW]", "Greens", cr_range=None, bothcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Renewable Capacity in the Clusters [GW]", "Greens", cr_range=None, buycap_range=(0, 1), title="Renewable Capacity in Clusters [GW]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Renewable Capacity in the Clusters [GW]", "Greens", cr_range=None, sellcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Renewable Capacity in the Clusters [GW]", "Greens", cr_range=None, bothcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
 
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Share of Curtailment in the Cluster[%]", YELLOWS, cr_range=None, buycap_range=(0, 1), title="Share of Curtailment in Renewable Clusters [%]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Share of Curtailment in the Cluster[%]", YELLOWS, cr_range=None, sellcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Share of Curtailment in the Cluster[%]", YELLOWS, cr_range=None, bothcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Share of Curtailment in the Clusters [%]", YELLOWS, cr_range=None, buycap_range=(0, 1), title="Share of Curtailment in Renewable Clusters [%]", main_title="Iberian Peninsula - SELLcap=0%, BOTHcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Share of Curtailment in the Clusters [%]", YELLOWS, cr_range=None, sellcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="Iberian Peninsula - BUYcap=0%, BOTHcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Share of Curtailment in the Clusters [%]", YELLOWS, cr_range=None, bothcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="Iberian Peninsula 2035 - BUYcap=0%, SELLcap=0%")
 
 
 # %%
@@ -3263,31 +3257,31 @@ fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Share of Curtailment in the Clus
 df = df_nordic
 
 #%%
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Captured Cluster [Mtons/year]", "Purples", cr_range=None, buycap_range=(0, 1), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Nordics Countries - SELLcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Captured Cluster [Mtons/year]", "Purples", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Nordic Countries - BUYcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Captured Cluster [Mtons/year]", "Purples", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="Nordics 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Captured in the Clusters [Mt/a]", "Purples", cr_range=None, buycap_range=(0, 1), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="North Sea Area - SELLcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Captured in the Clusters [Mt/a]", "Purples", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="North Sea Area - BUYcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Captured in the Clusters [Mt/a]", "Purples", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Captured in Renewable Clusters [Mtons/year]", main_title="North Sea Area 2035 - BUYcap=0%, SELLcap=0%")
 
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, buycap_range=(0, 1), title="CO₂ Marginal Price [€/ton]", main_title="Nordic Countries- SELLcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Marginal Price [€/ton]", main_title="Nordic Countries - BUYcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Marginal Price [€/ton]", main_title="Nordics 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, buycap_range=(0, 1), title="CO₂ Marginal Price [€/ton]", main_title="North Sea Area- SELLcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, sellcap_range=(0, 0.5), title="CO₂ Marginal Price [€/ton]", main_title="North Sea Area - BUYcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "CO₂ Price [€/ton]", "Reds", cr_range=None, bothcap_range=(0, 0.5), title="CO₂ Marginal Price [€/ton]", main_title="North Sea Area 2035 - BUYcap=0%, SELLcap=0%")
 
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Renewable Capacity Cluster [GW]", "Greens", cr_range=None, buycap_range=(0, 1), title="Renewable Capacity in Clusters [GW]", main_title="Nordic Countries - SELLcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Renewable Capacity Cluster [GW]", "Greens", cr_range=None, sellcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="Nordics Countries - BUYcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Renewable Capacity Cluster [GW]", "Greens", cr_range=None, bothcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="Nordics 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Renewable Capacity in the Clusters [GW]", "Greens", cr_range=None, buycap_range=(0, 1), title="Renewable Capacity in Clusters [GW]", main_title="North Sea Area - SELLcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Renewable Capacity in the Clusters [GW]", "Greens", cr_range=None, sellcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="North Sea Area - BUYcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Renewable Capacity in the Clusters [GW]", "Greens", cr_range=None, bothcap_range=(0, 0.5), title="Renewable Capacity in Clusters [GW]", main_title="North Sea Area 2035 - BUYcap=0%, SELLcap=0%")
 
-fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Share of Curtailment in the Cluster[%]", YELLOWS, cr_range=None, buycap_range=(0, 1), title="Share of Curtailment in Renewable Clusters [%]", main_title="Nordic Countries - SELLcap=0%")
-fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Share of Curtailment in the Cluster[%]", YELLOWS, cr_range=None, sellcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="Nordic Countries - BUYcap=0%")
-fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Share of Curtailment in the Cluster[%]", YELLOWS, cr_range=None, bothcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="Nordics 2035 - BUYcap=0%, SELLcap=0%")
+fig, ax = plot_heatmap_buycap_vs_cr(df, 0, 0, "Share of Curtailment in the Clusters [%]", YELLOWS, cr_range=None, buycap_range=(0, 1), title="Share of Curtailment in Renewable Clusters [%]", main_title="North Sea Area - SELLcap=0%")
+fig, ax = plot_heatmap_sellcap_vs_cr(df, 0, 0, "Share of Curtailment in the Clusters [%]", YELLOWS, cr_range=None, sellcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="North Sea Area - BUYcap=0%")
+fig, ax = plot_heatmap_bothcap_vs_cr(df, 0, 0, "Share of Curtailment in the Clusters [%]", YELLOWS, cr_range=None, bothcap_range=(0, 0.5), title="Share of Curtailment in Renewable Clusters [%]", main_title="North Sea Area 2035 - BUYcap=0%, SELLcap=0%")
 
 #%%
 # Combined Iberian Peninsula + Nordics heatmaps, one figure per metric, shared color scale/legend.
 # Reuses df_all (built once above) - no network reloading here.
 
 for value_col, cmap in [
-    # ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
+    # ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
     # ("CO₂ Price [€/ton]", "Reds"),
-    # ("Renewable Capacity Cluster [GW]", "Greens"),
-    ("Share of Curtailment in the Cluster[%]", YELLOWS),
+    # ("Renewable Capacity in the Clusters [GW]", "Greens"),
+    ("Share of Curtailment in the Clusters [%]", YELLOWS),
 ]:
     fig, axes = plot_heatmap_two_regions(
         df_all,
@@ -3342,12 +3336,12 @@ for value_col, cmap in [
 # metric, one column per region.
 
 VALUE_COLS = [
-     ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
-    #  ("CO₂ Price [€/ton]", "Reds"),
-     ("Renewable Capacity Cluster [GW]", "Greens"),
-    #  ("Share of Curtailment in the Cluster[%]", YELLOWS),
-    #  ("Installed Share of Cluster Renewable Potential [%]", "Blues"),
-    #  ("Share of the CO2 Captured Inside the Cluster [%]", "Oranges"),
+    ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
+    # ("CO₂ Price [€/ton]", "Reds"),
+    ("Renewable Capacity in the Clusters [GW]", "Greens"),
+    # ("Share of Curtailment in the Clusters [%]", YELLOWS),
+    # ("Total CO₂ Captured [Mt/a]", "Purples"),
+    # ("Share of Installed Cluster Renewable Potential [%]", "Greens"),
 ]
 
 
@@ -3375,12 +3369,12 @@ for axis, fixed, axis_range, axis_title in [
 
 
 VALUE_COLS = [
-    #  ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
-    #  ("CO₂ Price [€/ton]", "Reds"),
-    #  ("Renewable Capacity Cluster [GW]", "Greens"),
-     ("Share of Curtailment in the Cluster[%]", YELLOWS),
-    #  ("Installed Share of Cluster Renewable Potential [%]", "Blues"),
-    #  ("Share of the CO2 Captured Inside the Cluster [%]", "Oranges"),
+    # ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
+    # ("CO₂ Price [€/ton]", "Reds"),
+    # ("Renewable Capacity in the Clusters [GW]", "Greens"),
+    ("Share of Curtailment in the Clusters [%]", YELLOWS),
+    # ("Total CO₂ Captured [Mt/a]", "Purples"),
+    # ("Share of Installed Cluster Renewable Potential [%]", "Greens"),
 ]
 
 
@@ -3408,12 +3402,12 @@ for axis, fixed, axis_range, axis_title in [
 
 
 VALUE_COLS = [
-    #  ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
-     ("CO₂ Price [€/ton]", "Reds"),
-    #  ("Renewable Capacity Cluster [GW]", "Greens"),
-    #  ("Share of Curtailment in the Cluster[%]", YELLOWS),
-    #  ("Installed Share of Cluster Renewable Potential [%]", "Blues"),
-    #  ("Share of the CO2 Captured Inside the Cluster [%]", "Oranges"),
+    # ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
+    ("CO₂ Price [€/ton]", "Reds"),
+    # ("Renewable Capacity in the Clusters [GW]", "Greens"),
+    # ("Share of Curtailment in the Clusters [%]", YELLOWS),
+    # ("Total CO₂ Captured [Mt/a]", "Purples"),
+    # ("Share of Installed Cluster Renewable Potential [%]", "Greens"),
 ]
 
 
@@ -3440,13 +3434,12 @@ for axis, fixed, axis_range, axis_title in [
     plt.show()
 
 VALUE_COLS = [
-    #  ("CO₂ Captured Cluster [Mtons/year]", "Purples"),
-    #  ("CO₂ Price [€/ton]", "Reds"),
-    #  ("Renewable Capacity Cluster [GW]", "Greens"),
-    #  ("Share of Curtailment in the Cluster[%]", YELLOWS),
-     ("Share of the CO2 Captured Inside the Cluster [%]", "Purples"),
-     ("Installed Share of Cluster Renewable Potential [%]", "Greens"),
-     
+    # ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
+    # ("CO₂ Price [€/ton]", "Reds"),
+    # ("Renewable Capacity in the Clusters [GW]", "Greens"),
+    # ("Share of Curtailment in the Clusters [%]", YELLOWS),
+    ("Total CO₂ Captured [Mt/a]", "Purples"),
+    ("Share of Installed Cluster Renewable Potential [%]", "Greens"),
 ]
 
 
@@ -3469,7 +3462,7 @@ for axis, fixed, axis_range, axis_title in [
         axis_range=axis_range,
         axis_title=axis_title,
     )
-    fig.savefig(PICTURES_DIR / f"heatmap_{axis}_perspectives.pdf", bbox_inches="tight")
+    fig.savefig(PICTURES_DIR / f"heatmap_{axis}_perspectives_abs.pdf", bbox_inches="tight")
     plt.show()
 
 #%%
@@ -3702,7 +3695,7 @@ fig, axes, bus_sizes_nordic, min_prices_nordic = plot_cluster_electricity_balanc
 plt.show()
 # %%
 # Electricity balance of the renewable clusters of both regions in one figure,
-# with the same circle scale: Iberian Peninsula on the left, Nordic Countries
+# with the same circle scale: Iberian Peninsula on the left, North Sea Area
 # on the right, one row per combination
 bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
     [

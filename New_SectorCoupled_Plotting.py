@@ -3289,11 +3289,12 @@ def plot_cluster_electricity_balance_map(
     return bus_size
 
 
-def _electricity_capacities_cluster_vs_outside(n, bus_carriers, exclude_carriers,
-                                               min_supply):
-    """Optimised capacities [MW] of electricity-producing technologies,
-    index: carrier, columns: 'outside', 'cluster'."""
-    bus_carriers = list(bus_carriers)
+def _cluster_vs_outside_statistics(n, statistics, bus_carriers, country_sep):
+    """Evaluate the n.statistics methods named in ``statistics`` at the buses with
+    carrier in ``bus_carriers``, grouped by country (of the bus, only if
+    ``country_sep``), carrier and 'cluster' / 'outside' (component name contains
+    'renewable cluster' or not)."""
+    groupby = (["country"] if country_sep else []) + ["carrier", "cluster"]
     tables = [n.generators, n.links, n.storage_units, n.stores, n.lines, n.loads]
 
     # temporary column: inside the renewable cluster or not (by component name)
@@ -3302,73 +3303,89 @@ def _electricity_capacities_cluster_vs_outside(n, bus_carriers, exclude_carriers
             df.index.str.contains("renewable cluster"), "cluster", "outside"
         )
     try:
-        grouping = ["carrier", "cluster"]
-        supply = n.statistics.supply(bus_carrier=bus_carriers, groupby=grouping,
-                                     nice_names=False)
-        caps = n.statistics.optimal_capacity(bus_carrier=bus_carriers, groupby=grouping,
-                                             nice_names=False)
+        return [
+            getattr(n.statistics, name)(
+                bus_carrier=list(bus_carriers),
+                groupby=groupby,
+                nice_names=False,
+            )
+            for name in statistics
+        ]
     finally:
         for df in tables:
             df.drop(columns="cluster", inplace=True)
 
+
+def _drop_non_producers(supply, exclude_carriers):
     supply = supply.drop(list(exclude_carriers), level="carrier", errors="ignore")
-    supply = supply.drop(["Line", "Load"], level="component", errors="ignore")
+    return supply.drop(["Line", "Load"], level="component", errors="ignore")
+
+
+def _cluster_vs_outside_table(series):
+    """Sum over component types; index: (country, carrier), or carrier if
+    ``series`` has no country level, columns: 'outside', 'cluster'."""
+    levels = [name for name in series.index.names if name != "component"]
+    return (series.groupby(level=levels).sum()
+                  .unstack("cluster")
+                  .reindex(columns=["outside", "cluster"])
+                  .fillna(0.0))
+
+
+def _electricity_capacities_cluster_vs_outside(n, bus_carriers, exclude_carriers,
+                                               min_supply, country_sep):
+    """Optimised capacities [MW] of electricity-producing technologies,
+    index: (country, carrier) if ``country_sep`` else carrier,
+    columns: 'outside', 'cluster'."""
+    supply, caps = _cluster_vs_outside_statistics(
+        n, ["supply", "optimal_capacity"], bus_carriers, country_sep)
+    supply = _drop_non_producers(supply, exclude_carriers)
     producers = supply[supply > min_supply].index
-
-    # per carrier (summed over component types), one column per side
-    caps = (caps.reindex(producers)
-                .groupby(level=["carrier", "cluster"]).sum()
-                .unstack("cluster")
-                .reindex(columns=["outside", "cluster"])
-                .fillna(0.0))
-    return caps
+    return _cluster_vs_outside_table(caps.reindex(producers))
 
 
-def plot_electricity_capacities_cluster_vs_outside(
-    n,
-    n_base=None,
-    bus_carriers=("AC", "low voltage"),
-    exclude_carriers=("AC", "DC", "electricity distribution grid"),
-    min_supply=1,
-    min_capacity=1,
-    save_path=None,
-    title=None,
-):
-    """Two bar charts of the optimised capacities of the technologies that
-    produce electricity: left the ones outside the renewable clusters, right
-    the ones inside (component name contains 'renewable cluster').
+def _electricity_production_cluster_vs_outside(n, bus_carriers, exclude_carriers,
+                                               country_sep):
+    """Annual electricity production [MWh] per technology,
+    index: (country, carrier) if ``country_sep`` else carrier,
+    columns: 'outside', 'cluster'."""
+    supply, = _cluster_vs_outside_statistics(n, ["supply"], bus_carriers, country_sep)
+    return _cluster_vs_outside_table(_drop_non_producers(supply, exclude_carriers))
 
-    If ``n_base`` is given, the left panel shows instead the difference of the
-    capacities outside the renewable clusters with respect to ``n_base``
-    (n - n_base, positive = more capacity in n). The right panel is unchanged.
 
-    A technology produces electricity if it supplies more than ``min_supply``
-    [MWh] over the year to a bus with carrier in ``bus_carriers``
-    (n.statistics.supply). Transmission / distribution carriers in
-    ``exclude_carriers`` are left out; note that the cluster grid connection
-    links have the carrier of the node bus (AC), so they are left out too.
-    Capacities are n.statistics.optimal_capacity, summed per carrier over
-    all component types; only capacities (or absolute differences)
-    > ``min_capacity`` [MW] are shown.
+def _add_base_difference(table, base):
+    """Add the columns 'outside_base' and 'outside_diff' (n - n_base)."""
+    table = table.reindex(table.index.union(base.index)).fillna(0.0)
+    table["outside_base"] = base["outside"].reindex(table.index).fillna(0.0)
+    table["outside_diff"] = table["outside"] - table["outside_base"]
+    return table
 
-    ``title`` (optional str) is shown as the figure title above both panels.
-    If ``save_path`` is given, the figure is saved there (e.g. as a PDF).
 
-    Returns
-    -------
-    pd.DataFrame
-        Capacities [MW], index: carrier, columns: 'outside', 'cluster'
-        (+ 'outside_base' and 'outside_diff' if ``n_base`` is given).
+def _plot_cluster_vs_outside(n, table, bus_carriers, min_value, big_unit,
+                             small_unit, ylabel, title=None, save_path=None):
+    """Bar charts of ``table``, one panel per country if its index is
+    (country, carrier), one panel for all countries if its index is carrier.
+
+    If ``table`` has the column 'outside_diff', there is one row per country
+    (or a single row): left the difference outside the renewable clusters, right
+    the values inside.
+    Otherwise only the values outside the renewable clusters are drawn.
+
+    If ``table`` has the column 'outside_share', the two panels are instead the
+    shares of the base outside and inside the renewable clusters.
+
+    ``big_unit`` is None or (threshold, scale, name), used in a panel if its largest
+    absolute value is above threshold; ``small_unit`` is (scale, name).
     """
-    caps = _electricity_capacities_cluster_vs_outside(
-        n, bus_carriers, exclude_carriers, min_supply)
+    is_diff = "outside_diff" in table
+    is_share = "outside_share" in table
+    if "country" in table.index.names:
+        buses = n.buses[n.buses.carrier.isin(list(bus_carriers))]
+        countries = sorted(c for c in buses.country.dropna().unique() if c)
+    else:
+        countries = [None]  # all countries together
 
-    if n_base is not None:
-        base = _electricity_capacities_cluster_vs_outside(
-            n_base, bus_carriers, exclude_carriers, min_supply)
-        caps = caps.reindex(caps.index.union(base.index)).fillna(0.0)
-        caps["outside_base"] = base["outside"].reindex(caps.index).fillna(0.0)
-        caps["outside_diff"] = caps["outside"] - caps["outside_base"]
+    def panel_name(country, text):
+        return text if country is None else f"{country} – {text[0].lower()}{text[1:]}"
 
     def color(carrier):
         if carrier in label_to_colors:
@@ -3380,59 +3397,306 @@ def plot_electricity_capacities_cluster_vs_outside(
         name = n.carriers.nice_name.get(carrier, "") if "nice_name" in n.carriers else ""
         return name if isinstance(name, str) and name else carrier
 
-    is_diff = n_base is not None
-    left_col = "outside_diff" if is_diff else "outside"
-    left_title = ("Outside the renewable clusters\n(difference vs. base)"
-                  if is_diff else "Outside the renewable clusters")
-
-    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
-    for ax, side, panel_title in zip(axes, [left_col, "cluster"],
-                               [left_title, "Inside the renewable clusters"]):
+    def draw(ax, country, side, panel_title):
         diff_panel = side == "outside_diff"
-        col = caps[side]
-        if diff_panel:
-            values = col[col.abs() > min_capacity].sort_values(ascending=False)
+        ax.set_title(panel_title, fontsize=12, fontweight="bold")
+        if country is None:
+            col = table[side]
+        elif country in table.index.get_level_values("country"):
+            col = table[side].xs(country, level="country")
         else:
-            values = col[col > min_capacity].sort_values(ascending=False)
+            col = pd.Series(dtype=float)
+        shown = col.abs() if diff_panel else col
+        if side == "outside_share":
+            # keep also 0 %: technologies which disappear with respect to the base
+            values = col.dropna().sort_values(ascending=False)
+        else:
+            values = col[shown > min_value].sort_values(ascending=False)
         if values.empty:
             ax.text(0.5, 0.5, "None", transform=ax.transAxes,
                     ha="center", va="center", fontsize=11, color="#777777")
             ax.set_xticks([])
             ax.set_yticks([])
-            ax.set_title(panel_title, fontsize=12, fontweight="bold")
-            continue
+            return
 
-        # GW if the largest capacity is above 10 GW, MW otherwise
-        scale, unit = (1e3, "GW") if values.abs().max() > 1e4 else (1.0, "MW")
+        scale, unit = small_unit
+        if big_unit is not None and values.abs().max() > big_unit[0]:
+            scale, unit = big_unit[1:]
         x = np.arange(len(values))
         ax.bar(x, values.values / scale, color=[color(c) for c in values.index],
                edgecolor="white", linewidth=0.5, zorder=3)
         for xi, v in zip(x, values.values / scale):
-            label = f"{v:+,.1f}" if diff_panel else f"{v:,.1f}"
+            # more decimals for small bars, so that they are not labelled 0.0
+            decimals = 1 if is_share or abs(v) >= 0.1 else 2 if abs(v) >= 0.01 else 3
+            label = f"{v:+,.{decimals}f}" if diff_panel else f"{v:,.{decimals}f}"
             ax.text(xi, v, label, ha="center", va="bottom" if v >= 0 else "top",
                     fontsize=8)
 
+        ax.margins(y=0.1)  # room for the bar labels
         ax.set_xticks(x)
         ax.set_xticklabels([nice(c) for c in values.index], rotation=45, ha="right",
                            fontsize=9)
         if diff_panel:
             ax.axhline(0, color="black", linewidth=0.8, zorder=4)
-            ax.set_ylabel(f"Δ optimised capacity vs. base [{unit}]")
+            ax.set_ylabel(f"Δ {ylabel[0].lower()}{ylabel[1:]}\nvs. base [{unit}]")
         else:
-            ax.set_ylabel(f"Optimised capacity [{unit}]")
-        ax.set_title(panel_title, fontsize=12, fontweight="bold")
+            ax.set_ylabel(f"{ylabel} [{unit}]")
+        if side == "outside_share":
+            ax.axhline(100, color="black", linewidth=0.8, linestyle="--", zorder=2)
         ax.grid(axis="y", linestyle=":", alpha=0.6, zorder=0)
         for spine in ("top", "right"):
             ax.spines[spine].set_visible(False)
 
+    if is_diff or is_share:
+        fig, axes = plt.subplots(len(countries), 2, squeeze=False,
+                                 figsize=(14, max(5.5, 4.8 * len(countries))))
+        for row, country in zip(axes, countries):
+            if is_share:
+                draw(row[0], country, "outside_share", panel_name(
+                    country, "Outside the renewable clusters\n(share of base)"))
+                draw(row[1], country, "cluster_share", panel_name(
+                    country, "Inside the renewable clusters\n(share of base)"))
+                continue
+            draw(row[0], country, "outside_diff",
+                 panel_name(country, "Outside the renewable clusters\n(difference vs. base)"))
+            draw(row[1], country, "cluster",
+                 panel_name(country, "Inside the renewable clusters"))
+    else:
+        ncols = min(len(countries), 3)
+        nrows = int(np.ceil(len(countries) / ncols))
+        fig, axes = plt.subplots(nrows, ncols, squeeze=False,
+                                 figsize=(max(12, 7 * ncols), max(5.5, 5 * nrows)))
+        for ax, country in zip(axes.flat, countries):
+            draw(ax, country, "outside",
+                 panel_name(country, "Outside the renewable clusters"))
+        for ax in axes.flat[len(countries):]:
+            ax.set_visible(False)
+
     if title:
         fig.suptitle(title, fontsize=13, fontweight="bold")
-    fig.tight_layout()
+    # keep a constant height [inch] for the figure title
+    top = 1 - 0.35 / fig.get_figheight() if title else 1
+    fig.tight_layout(rect=(0, 0, 1, top))
     if save_path is not None:
         fig.savefig(save_path, bbox_inches="tight")
     plt.show()
 
+
+def plot_electricity_capacities_cluster_vs_outside(
+    n,
+    n_base=None,
+    bus_carriers=("AC", "low voltage"),
+    exclude_carriers=("AC", "DC", "electricity distribution grid"),
+    min_supply=1,
+    min_capacity=1,
+    save_path=None,
+    title=None,
+    country_sep=True,
+):
+    """Bar charts of the optimised capacities of the technologies that produce
+    electricity.
+
+    If ``country_sep`` is True (default), there is one panel per country (one row
+    per country if ``n_base`` is given); if False, all countries are summed up.
+
+    Without ``n_base``: capacities outside the renewable clusters (component name
+    does not contain 'renewable cluster'); the clusters are not plotted.
+
+    With ``n_base``: left panel(s) the difference of the capacities
+    outside the renewable clusters with respect to ``n_base`` (n - n_base,
+    positive = more capacity in n), right panel(s) the capacities inside the clusters.
+
+    The country is the one of the electricity bus the technology feeds into.
+    A technology produces electricity (in a country, if ``country_sep``) if it
+    supplies more than ``min_supply`` [MWh] over the year to a bus with carrier in ``bus_carriers``
+    (n.statistics.supply). Transmission / distribution carriers in
+    ``exclude_carriers`` are left out; note that the cluster grid connection
+    links have the carrier of the node bus (AC), so they are left out too.
+    Capacities are n.statistics.optimal_capacity, summed per carrier over
+    all component types; only capacities (or absolute differences)
+    > ``min_capacity`` [MW] are shown. The unit (MW / GW) is chosen per panel.
+
+    ``title`` (optional str) is shown as the figure title above all panels.
+    If ``save_path`` is given, the figure is saved there (e.g. as a PDF).
+
+    Returns
+    -------
+    pd.DataFrame
+        Capacities [MW], index: (country, carrier) if ``country_sep`` else
+        carrier, columns: 'outside', 'cluster'
+        (+ 'outside_base' and 'outside_diff' if ``n_base`` is given).
+    """
+    caps = _electricity_capacities_cluster_vs_outside(
+        n, bus_carriers, exclude_carriers, min_supply, country_sep)
+    if n_base is not None:
+        caps = _add_base_difference(caps, _electricity_capacities_cluster_vs_outside(
+            n_base, bus_carriers, exclude_carriers, min_supply, country_sep))
+
+    # GW if the largest capacity is above 10 GW, MW otherwise
+    _plot_cluster_vs_outside(
+        n, caps, bus_carriers, min_capacity, big_unit=(1e4, 1e3, "GW"),
+        small_unit=(1.0, "MW"), ylabel="Optimised capacity", title=title,
+        save_path=save_path)
     return caps
+
+
+def plot_electricity_production_cluster_vs_outside(
+    n,
+    n_base=None,
+    bus_carriers=("AC", "low voltage"),
+    exclude_carriers=("AC", "DC", "electricity distribution grid"),
+    min_production=1e3,
+    save_path=None,
+    title=None,
+    country_sep=True,
+):
+    """Bar charts of the annual electricity production per technology.
+
+    If ``country_sep`` is True (default), there is one panel per country (one row
+    per country if ``n_base`` is given); if False, all countries are summed up.
+
+    Same layout as plot_electricity_capacities_cluster_vs_outside: without
+    ``n_base`` only the production outside the renewable clusters; with ``n_base``
+    left panel(s) the difference of the production outside the
+    renewable clusters with respect to ``n_base`` (n - n_base, positive = more
+    production in n), right panel(s) the production inside the clusters.
+
+    Production is n.statistics.supply [MWh] to the buses with carrier in
+    ``bus_carriers``, weighted by the snapshot weightings and summed per carrier
+    over all component types. Transmission / distribution carriers in
+    ``exclude_carriers`` are left out; note that the cluster grid connection
+    links have the carrier of the node bus (AC), so they are left out too:
+    the production inside the clusters includes what is sold to the grid.
+    Storage discharge (batteries, V2G, PHS, ...) counts as production; add those
+    carriers to ``exclude_carriers`` to leave it out.
+    Only productions (or absolute differences) > ``min_production`` [MWh] are
+    shown. The unit (GWh / TWh) is chosen per panel.
+
+    ``title`` (optional str) is shown as the figure title above all panels.
+    If ``save_path`` is given, the figure is saved there (e.g. as a PDF).
+
+    Returns
+    -------
+    pd.DataFrame
+        Production [MWh], index: (country, carrier) if ``country_sep`` else
+        carrier, columns: 'outside', 'cluster'
+        (+ 'outside_base' and 'outside_diff' if ``n_base`` is given).
+    """
+    prod = _electricity_production_cluster_vs_outside(
+        n, bus_carriers, exclude_carriers, country_sep)
+    if n_base is not None:
+        prod = _add_base_difference(prod, _electricity_production_cluster_vs_outside(
+            n_base, bus_carriers, exclude_carriers, country_sep))
+
+    # TWh if the largest production is above 1 TWh, GWh otherwise
+    _plot_cluster_vs_outside(
+        n, prod, bus_carriers, min_production, big_unit=(1e6, 1e6, "TWh"),
+        small_unit=(1e3, "GWh"), ylabel="Electricity production", title=title,
+        save_path=save_path)
+    return prod
+
+
+def _add_base_share(table, base, min_base):
+    """Columns 'outside', 'cluster', 'base' (absolute) and 'outside_share',
+    'cluster_share', 'total_share' [% of base]. Shares are NaN (and a message is
+    printed) if the base value is <= ``min_base``."""
+    table = table.reindex(table.index.union(base.index)).fillna(0.0)
+    table["base"] = base.sum(axis=1).reindex(table.index).fillna(0.0)
+    reference = table["base"].where(table["base"] > min_base)
+    table["outside_share"] = table["outside"] / reference * 100
+    table["cluster_share"] = table["cluster"] / reference * 100
+    table["total_share"] = table["outside_share"] + table["cluster_share"]
+
+    skipped = table.index[reference.isna()
+                          & (table["outside"] + table["cluster"] > min_base)]
+    if len(skipped):
+        print("Not plotted, too little or nothing in the base network: "
+              + ", ".join(i if isinstance(i, str) else " ".join(i) for i in skipped))
+    return table
+
+
+def plot_electricity_capacities_share_of_base(
+    n,
+    n_base,
+    bus_carriers=("AC", "low voltage"),
+    exclude_carriers=("AC", "DC", "electricity distribution grid"),
+    min_supply=1,
+    min_base_capacity=100,
+    save_path=None,
+    title=None,
+    country_sep=True,
+):
+    """Like plot_electricity_capacities_cluster_vs_outside, but the capacities are
+    shown as a share of the capacities in ``n_base`` (required):
+
+        capacity(n) / capacity(n_base) * 100
+
+    Left panel(s): capacities outside the renewable clusters, right panel(s):
+    capacities inside the clusters. Both are divided by the total capacity of the
+    same technology in ``n_base`` (of the same country, if ``country_sep``), so
+    left + right is the total share ('total_share' in the returned table). The
+    dashed line marks 100 % (same as base).
+
+    Technologies with a base capacity <= ``min_base_capacity`` [MW] have no
+    meaningful share and are left out; those which are above it in ``n`` are
+    printed. The other parameters are the same as in
+    plot_electricity_capacities_cluster_vs_outside.
+
+    Returns
+    -------
+    pd.DataFrame
+        index: (country, carrier) if ``country_sep`` else carrier, columns:
+        'outside', 'cluster', 'base' [MW], 'outside_share', 'cluster_share',
+        'total_share' [% of base].
+    """
+    caps, base = [
+        _electricity_capacities_cluster_vs_outside(
+            m, bus_carriers, exclude_carriers, min_supply, country_sep)
+        for m in (n, n_base)
+    ]
+    caps = _add_base_share(caps, base, min_base_capacity)
+    _plot_cluster_vs_outside(
+        n, caps, bus_carriers, 0.05, big_unit=None, small_unit=(1.0, "% of base"),
+        ylabel="Optimised capacity", title=title, save_path=save_path)
+    return caps
+
+
+def plot_electricity_production_share_of_base(
+    n,
+    n_base,
+    bus_carriers=("AC", "low voltage"),
+    exclude_carriers=("AC", "DC", "electricity distribution grid"),
+    min_base_production=1e5,
+    save_path=None,
+    title=None,
+    country_sep=True,
+):
+    """Like plot_electricity_production_cluster_vs_outside, but the production is
+    shown as a share of the production in ``n_base`` (required):
+
+        production(n) / production(n_base) * 100
+
+    Same layout as plot_electricity_capacities_share_of_base. Technologies with a
+    base production <= ``min_base_production`` [MWh] are left out; those which are
+    above it in ``n`` are printed.
+
+    Returns
+    -------
+    pd.DataFrame
+        index: (country, carrier) if ``country_sep`` else carrier, columns:
+        'outside', 'cluster', 'base' [MWh], 'outside_share', 'cluster_share',
+        'total_share' [% of base].
+    """
+    prod, base = [
+        _electricity_production_cluster_vs_outside(
+            m, bus_carriers, exclude_carriers, country_sep)
+        for m in (n, n_base)
+    ]
+    prod = _add_base_share(prod, base, min_base_production)
+    _plot_cluster_vs_outside(
+        n, prod, bus_carriers, 0.05, big_unit=None, small_unit=(1.0, "% of base"),
+        ylabel="Electricity production", title=title, save_path=save_path)
+    return prod
 
 
 PICTURES_DIR = Path("/work/users/rofrug/projects/pypsa-eur/pictures")
@@ -3459,17 +3723,45 @@ n = pypsa.Network(str(df.loc[(df.CR == 0.1) & (df.BUYcap == 0.0) & (df.SELLcap =
 
 n_base=pypsa.Network(networks_folder+r"/base_s_40_lv1.0_3h_2035.nc")
 
-el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title='Base', save_path=PICTURES_DIR / "ElCapacities_Iberian_Base.pdf")
-el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElCapacitiesDiff_Iberian_CR0p1_BOTHcap0p3.pdf")
-el_caps = plot_electricity_capacities_cluster_vs_outside(n,  title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3")
+el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title='Base', country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacities_Iberian_Base.pdf"
+                                                            )
+el_prod_base = plot_electricity_production_cluster_vs_outside(n_base, title="Base", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProduction_Iberian_Base.pdf"
+                                                            )
+
+el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesDiff_Iberian_CR0p1_BOTHcap0p3.pdf"
+                                                            )
+el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionDiff_Iberian_CR0p1_BOTHcap0p3.pdf"
+                                                            )
+
+el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0p1_BOTHcap0p3.pdf", country_sep=False)
+el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0p1_BOTHcap0p3.pdf", country_sep=False)
 
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
-el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElCapacitiesDiff_Iberian_CR0p3_BOTHcap0p1.pdf")
-el_caps = plot_electricity_capacities_cluster_vs_outside(n,  title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1")
+el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesDiff_Iberian_CR0p3_BOTHcap0p1.pdf"
+                                                            )
+el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionDiff_Iberian_CR0p3_BOTHcap0p1.pdf"
+                                                            )
+
+el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0p3_BOTHcap0p1.pdf", country_sep=False)
+el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0p3_BOTHcap0p1.pdf", country_sep=False)
 
 n = pypsa.Network(str(df.loc[(df.CR == 0) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.5), "path"].iloc[0]))
-el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElCapacitiesDiff_Iberian_CR0_BOTHcap0p5.pdf")
+el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesDiff_Iberian_CR0_BOTHcap0p5.pdf"
+                                                            )
+el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionDiff_Iberian_CR0_BOTHcap0p5.pdf"
+                                                            )
+
+el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0_BOTHcap0p5.pdf", country_sep=False)
+el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0_BOTHcap0p5.pdf", country_sep=False)
 
 
 #%%
@@ -3585,7 +3877,7 @@ methanol_prices_cluster, average_price_of_methanol_cluster = calculate_price_of_
 
 #%%
 
-networks_folder=r"results/Noridcs100_2035_industrial_clusters_all3hrerun/all/networks"
+networks_folder=r"results/Noridcs100_2035_industrial_clusters_all3h_newlinkcap/all/networks"
 config_plotting = yaml.safe_load(Path("config/plotting.default.yaml").read_text())                        
 regions=gdp.read_file(r'resources/Noridcs100_2035_industrial_clusters/all/regions_onshore_base_s_100.geojson').set_index("name")
 
@@ -3601,19 +3893,61 @@ df = pd.DataFrame(records)
 
 n_base=pypsa.Network(networks_folder+r"/base_s_100_lv1.0_3h_2035.nc")
 
-el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title="Base", save_path=PICTURES_DIR / "ElCapacities_Nordics_Base.pdf")
+el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title="Base", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacities_Nordics_Base.pdf"
+                                                            )
+el_prod_base = plot_electricity_production_cluster_vs_outside(n_base, title="Base", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProduction_Nordics_Base.pdf"
+                                                            )
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.1) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.3), "path"].iloc[0]))
-el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElCapacitiesDiff_Nordics_CR0p1_BOTHcap0p3.pdf")
-el_caps = plot_electricity_capacities_cluster_vs_outside(n,  title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3")
+el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesDiff_Nordics_CR0p1_BOTHcap0p3.pdf"
+                                                            )
+
+el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionDiff_Nordics_CR0p1_BOTHcap0p3.pdf"
+                                                            )
+
+el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesShare_Nordics_CR0p1_BOTHcap0p3.pdf"
+                                                            )
+el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0p1_BOTHcap0p3.pdf"
+                                                            )
 
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
-el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElCapacitiesDiff_Nordics_CR0p3_BOTHcap0p1.pdf")
-el_caps = plot_electricity_capacities_cluster_vs_outside(n,  title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1")
+el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesDiff_Nordics_CR0p3_BOTHcap0p1.pdf"
+                                                            )
+
+el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionDiff_Nordics_CR0p3_BOTHcap0p1.pdf"
+                                                            )
+
+el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesShare_Nordics_CR0p3_BOTHcap0p1.pdf"
+                                                            )
+el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0p3_BOTHcap0p1.pdf"
+                                                            )
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.0) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.5), "path"].iloc[0]))
-el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElCapacitiesDiff_Nordics_CR0_BOTHcap0p5.pdf")
+el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
+                                                                # save_path=PICTURES_DIR / "ElCapacitiesDiff_Nordics_CR0_BOTHcap0p5.pdf"
+                                                                )
+
+el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
+                                                                # save_path=PICTURES_DIR / "ElProductionDiff_Nordics_CR0_BOTHcap0p5.pdf"
+                                                                )
+
+el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElCapacitiesShare_Nordics_CR0_BOTHcap0p5.pdf"
+                                                            )
+el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
+                                                            # save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0_BOTHcap0p5.pdf"
+                                                            )
 
 #%%
 cluster_components = (
