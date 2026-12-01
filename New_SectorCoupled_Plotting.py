@@ -3897,7 +3897,7 @@ el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title="Bas
                                                             # save_path=PICTURES_DIR / "ElCapacities_Nordics_Base.pdf"
                                                             )
 el_prod_base = plot_electricity_production_cluster_vs_outside(n_base, title="Base", country_sep=False,
-                                                            # save_path=PICTURES_DIR / "ElProduction_Nordics_Base.pdf"
+                                                            save_path=PICTURES_DIR / "ElProduction_Nordics_Base.pdf"
                                                             )
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.1) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.3), "path"].iloc[0]))
@@ -3913,7 +3913,7 @@ el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR =
                                                             # save_path=PICTURES_DIR / "ElCapacitiesShare_Nordics_CR0p1_BOTHcap0p3.pdf"
                                                             )
 el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", country_sep=False,
-                                                            # save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0p1_BOTHcap0p3.pdf"
+                                                             save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0p1_BOTHcap0p3.pdf"
                                                             )
 
 
@@ -3930,7 +3930,7 @@ el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR =
                                                             # save_path=PICTURES_DIR / "ElCapacitiesShare_Nordics_CR0p3_BOTHcap0p1.pdf"
                                                             )
 el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", country_sep=False,
-                                                            # save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0p3_BOTHcap0p1.pdf"
+                                                            save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0p3_BOTHcap0p1.pdf"
                                                             )
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.0) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.5), "path"].iloc[0]))
@@ -3946,7 +3946,7 @@ el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR =
                                                             # save_path=PICTURES_DIR / "ElCapacitiesShare_Nordics_CR0_BOTHcap0p5.pdf"
                                                             )
 el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
-                                                            # save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0_BOTHcap0p5.pdf"
+                                                            save_path=PICTURES_DIR / "ElProductionShare_Nordics_CR0_BOTHcap0p5.pdf"
                                                             )
 
 #%%
