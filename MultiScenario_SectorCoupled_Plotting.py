@@ -3000,7 +3000,8 @@ def plot_cluster_self_supply_violins_combination(
     per snapshot, black bar at the energy-weighted mean over the year:
     sum_t(internal[t] * w[t]) / sum_t(total[t] * w[t]), w = snapshot
     weightings; grid purchases through the 'both' and the buy-only 'back'
-    links are external supply) and the legend on the right. Clusters whose electrolysers consume <= 5 GWh/year (hybrid power
+    links are external supply, the battery discharge is not counted as
+    supply) and the legend on the right. Clusters whose electrolysers consume <= 5 GWh/year (hybrid power
     plants) keep an empty slot. Below every violin, the average yearly
     capacity factor of the cluster generators '<node> 0 <carrier> renewable
     cluster' of ``cf_carriers`` (time-weighted mean of p_max_pu).
@@ -3095,7 +3096,7 @@ def plot_cluster_self_supply_violins_combination(
                 elif "Fischer-Tropsch" in link:
                     continue  # no electricity bus
                 elif "battery discharger" in link:
-                    ts = n.links_t["p1"][link] / -10**3
+                    continue  # stored electricity, already counted when generated or bought
                 elif ("Electrolysis" in link or "DAC" in link or "battery charger" in link
                       or link == f"{node} electricity renewable cluster"):
                     ts = n.links_t["p0"][link] / -10**3
@@ -3114,10 +3115,11 @@ def plot_cluster_self_supply_violins_combination(
                 balance[link] = ts
 
             balance = pd.DataFrame(balance, index=n.snapshots).fillna(0)
-            internal = balance.clip(lower=0).sum(axis=1)
+            internal = balance[list(gens)].clip(lower=0).sum(axis=1)  # generators only
             total = internal + grid_buy
 
-            # snapshots with no supply have an undefined share
+            # snapshots with no generation and no grid purchase (e.g. battery
+            # discharge only) have an undefined share
             valid = total > 1e-6
             share = (internal[valid] / total[valid] * 100.0).clip(0.0, 100.0)
             if share.empty:
