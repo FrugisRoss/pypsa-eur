@@ -310,15 +310,14 @@ def compute_ft_and_methanol_prices_renewable_cluster(n):
         dtype=float,
     )
 
+    FT_rc = n.links[
+        n.links.index.str.contains("Fischer-Tropsch")
+        & n.links.index.str.contains("renewable cluster")
+    ]
+    # networks without renewable clusters (e.g. n_base): all prices stay NaN
     co2_intensity_FT = (
-        n.links.loc[
-            n.links.index.str.contains("Fischer-Tropsch") & n.links.index.str.contains("renewable cluster"),
-            'efficiency2'
-        ].iloc[0]
-        / n.links.loc[
-            n.links.index.str.contains("Fischer-Tropsch") & n.links.index.str.contains("renewable cluster"),
-            'efficiency'
-        ].iloc[0]
+        np.nan if FT_rc.empty
+        else FT_rc['efficiency2'].iloc[0] / FT_rc['efficiency'].iloc[0]
     )
 
     co2_intensity_methanol = n.links.loc[
@@ -2578,6 +2577,9 @@ def plot_methanol_merit_order(n, min_capacity_el=1):
     if prices.empty:
         print(f"No methanolisation plant above {min_capacity_el} MWel in this network")
         return prices
+    if not any(label.endswith(" cluster") for label in prices.index):
+        print(f"No methanolisation plant above {min_capacity_el} MWel inside the renewable "
+              "clusters: only the sites outside are shown")
 
     colors = ["navy" if label.endswith(" cluster") else "darkorange" for label in prices.index]
 
@@ -2643,6 +2645,9 @@ def plot_FT_merit_order(n, min_capacity=1):
     if prices.empty:
         print(f"No Fischer-Tropsch plant above {min_capacity} MW_H2 in this network")
         return prices
+    if not any(label.endswith(" cluster") for label in prices.index):
+        print(f"No Fischer-Tropsch plant above {min_capacity} MW_H2 inside the renewable "
+              "clusters: only the sites outside are shown")
 
     colors = ["navy" if label.endswith(" cluster") else "darkorange" for label in prices.index]
 
@@ -3723,6 +3728,10 @@ n = pypsa.Network(str(df.loc[(df.CR == 0.1) & (df.BUYcap == 0.0) & (df.SELLcap =
 
 n_base=pypsa.Network(networks_folder+r"/base_s_40_lv1.0_3h_2035.nc")
 
+methanol_merit_order = plot_methanol_merit_order(n_base)
+
+#%%
+
 el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title='Base', country_sep=False,
                                                             # save_path=PICTURES_DIR / "ElCapacities_Iberian_Base.pdf"
                                                             )
@@ -3737,8 +3746,8 @@ el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title
                                                             # save_path=PICTURES_DIR / "ElProductionDiff_Iberian_CR0p1_BOTHcap0p3.pdf"
                                                             )
 
-el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0p1_BOTHcap0p3.pdf", country_sep=False)
-el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0p1_BOTHcap0p3.pdf", country_sep=False)
+# el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0p1_BOTHcap0p3.pdf", country_sep=False)
+# el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.1, capBUY = 0, capSELL = 0, capBOTH = 0.3", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0p1_BOTHcap0p3.pdf", country_sep=False)
 
 
 n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
@@ -3749,8 +3758,8 @@ el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title
                                                             # save_path=PICTURES_DIR / "ElProductionDiff_Iberian_CR0p3_BOTHcap0p1.pdf"
                                                             )
 
-el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0p3_BOTHcap0p1.pdf", country_sep=False)
-el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0p3_BOTHcap0p1.pdf", country_sep=False)
+# el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0p3_BOTHcap0p1.pdf", country_sep=False)
+# el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0.3, capBUY = 0, capSELL = 0, capBOTH = 0.1", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0p3_BOTHcap0p1.pdf", country_sep=False)
 
 n = pypsa.Network(str(df.loc[(df.CR == 0) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.5), "path"].iloc[0]))
 el_caps = plot_electricity_capacities_cluster_vs_outside(n, n_base=n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", country_sep=False,
@@ -3760,8 +3769,8 @@ el_prod = plot_electricity_production_cluster_vs_outside(n, n_base=n_base, title
                                                             # save_path=PICTURES_DIR / "ElProductionDiff_Iberian_CR0_BOTHcap0p5.pdf"
                                                             )
 
-el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0_BOTHcap0p5.pdf", country_sep=False)
-el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0_BOTHcap0p5.pdf", country_sep=False)
+# el_caps_share = plot_electricity_capacities_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElCapacitiesShare_Iberian_CR0_BOTHcap0p5.pdf", country_sep=False)
+# el_prod_share = plot_electricity_production_share_of_base(n, n_base, title="CR = 0, capBUY = 0, capSELL = 0, capBOTH = 0.5", save_path=PICTURES_DIR / "ElProductionShare_Iberian_CR0_BOTHcap0p5.pdf", country_sep=False)
 
 
 #%%
@@ -3786,6 +3795,8 @@ price_curves = plot_cluster_price_duration_curves(n, "ES0 12", max_electricity_p
 price_curves = plot_cluster_price_duration_curves(n, "ES0 4", max_electricity_price=250, n_base=n_base)
 
 methanol_merit_order = plot_methanol_merit_order(n)
+
+methanol_merit_order = plot_methanol_merit_order(n_base)
 
 FT_merit_order = plot_FT_merit_order(n)
 
@@ -3893,6 +3904,20 @@ df = pd.DataFrame(records)
 
 n_base=pypsa.Network(networks_folder+r"/base_s_100_lv1.0_3h_2035.nc")
 
+methanol_merit_order = plot_methanol_merit_order(n_base)
+FT_merit_order = plot_FT_merit_order(n_base)
+
+n = pypsa.Network(str(df.loc[(df.CR == 0.5) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
+
+methanol_merit_order = plot_methanol_merit_order(n)
+FT_merit_order = plot_FT_merit_order(n)
+methanol_cost_breakdown = plot_cheapest_methanol_cost_breakdown(n, 
+                                                                    # save_path=PICTURES_DIR / "MethanolCostBreakdown_Nordics.pdf"
+                                                                    )
+FT_cost_breakdown = plot_cheapest_FT_cost_breakdown(n)
+
+
+#%%
 el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title="Base", country_sep=False,
                                                             # save_path=PICTURES_DIR / "ElCapacities_Nordics_Base.pdf"
                                                             )

@@ -2997,8 +2997,10 @@ def plot_cluster_self_supply_violins_combination(
     plot_cluster_self_supply_violin of New_SectorCoupled_Plotting.py), for
     selected nodes of several regions and one combination of wildcards, in
     one figure: one violin per node side by side (node name on top, one dot
-    per snapshot, black bar at the time-weighted mean) and the legend on the
-    right. Clusters whose electrolysers consume <= 5 GWh/year (hybrid power
+    per snapshot, black bar at the energy-weighted mean over the year:
+    sum_t(internal[t] * w[t]) / sum_t(total[t] * w[t]), w = snapshot
+    weightings; grid purchases through the 'both' and the buy-only 'back'
+    links are external supply) and the legend on the right. Clusters whose electrolysers consume <= 5 GWh/year (hybrid power
     plants) keep an empty slot. Below every violin, the average yearly
     capacity factor of the cluster generators '<node> 0 <carrier> renewable
     cluster' of ``cf_carriers`` (time-weighted mean of p_max_pu).
@@ -3028,7 +3030,7 @@ def plot_cluster_self_supply_violins_combination(
 
     Returns
     -------
-    dict {(region title, node): (share Series [%], time-weighted mean [%],
+    dict {(region title, node): (share Series [%], energy-weighted mean [%],
                                  dict {carrier: average yearly CF [%]})}
     """
     results = {}
@@ -3098,7 +3100,9 @@ def plot_cluster_self_supply_violins_combination(
                       or link == f"{node} electricity renewable cluster"):
                     ts = n.links_t["p0"][link] / -10**3
                 elif link == f"{node} electricity renewable cluster back":
-                    ts = n.links_t["p0"][link] / 10**3
+                    # buy-only grid connection: external supply
+                    grid_buy = grid_buy + (n.links_t["p0"][link] / 10**3).clip(lower=0).fillna(0)
+                    continue
                 elif link == f"{node} electricity renewable cluster both":
                     # positive p0 = grid connection (buy), negative = (sell)
                     ts = n.links_t["p0"][link] / 10**3
@@ -3120,9 +3124,11 @@ def plot_cluster_self_supply_violins_combination(
                 columns_data.append((node, None, None, cfs))
                 continue
 
-            # time-weighted mean over the snapshots with supply
-            w = weights.loc[share.index]
-            weighted_avg = (share * w).sum() / w.sum()
+            # energy-weighted mean over the year: internal supply [GWh] / total
+            # supply [GWh], i.e. the share of every snapshot weighted by its
+            # energy total * w (w = hours represented by the snapshot)
+            weighted_avg = ((internal * weights).sum()
+                            / (total * weights).sum() * 100.0)
 
             columns_data.append((node, share, weighted_avg, cfs))
             results[(region, node)] = (share, weighted_avg, cfs)
@@ -3161,7 +3167,7 @@ def plot_cluster_self_supply_violins_combination(
             jitter = rng.uniform(-0.15, 0.15, size=len(share))
             ax.scatter(jitter, share.values, s=3, color="#9B6FB0", alpha=0.5,
                        linewidths=0, zorder=3)
-            # time-weighted mean as a short black bar, with its value
+            # energy-weighted mean as a short black bar, with its value
             ax.hlines(avg, -0.12, 0.12, color="black", linewidth=2.5, zorder=5)
             ax.text(0.17, avg, f"{avg:.1f} %", va="center", ha="left", fontsize=8, zorder=6)
 
@@ -3189,7 +3195,7 @@ def plot_cluster_self_supply_violins_combination(
     # legend on the right
     legend_x = (left_margin + n_nodes * node_width + (n_nodes - 1) * node_gap + 0.15) / W
     fig.legend(
-        [Line2D([0], [0], color="black", linewidth=2.5)], ["Time-weighted mean"],
+        [Line2D([0], [0], color="black", linewidth=2.5)], ["Energy-weighted mean"],
         loc="center left", bbox_to_anchor=(legend_x, (y0 + violin_height / 2) / H),
         frameon=False, fontsize=9, borderaxespad=0,
     )
@@ -3208,8 +3214,8 @@ PICTURES_DIR.mkdir(parents=True, exist_ok=True)
 # loaded from disk exactly once, and every plot below (single-region and
 # combined) reuses this in-memory DataFrame instead of reloading networks.
 
-iberian_networks_folder = r"results/Iberic40_2035_industrial_clusters_all3hrerun/all/networks"
-nordic_networks_folder = r"results/Noridcs100_2035_industrial_clusters_all3hrerun/all/networks"
+iberian_networks_folder = r"results/Iberic40_2035_industrial_clusters_all3h_newlinkcap/all/networks"
+nordic_networks_folder = r"results/Noridcs100_2035_industrial_clusters_all3h_newlinkcap/all/networks"
 
 config_plotting = yaml.safe_load(Path("config/plotting.default.yaml").read_text())
 regions_iberian = gdp.read_file(r'resources/Iberic40_2035_industrial_clusters/all/regions_onshore_base_s_40.geojson').set_index("name")
@@ -3746,7 +3752,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
     ],
     config_plotting,
     label_to_colors,
-    # save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmap.pdf",
+    save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmap.pdf",
 )
 
 # %%
@@ -3754,22 +3760,22 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
 # clusters of selected nodes of both regions, for one combination
 
 # (CR, BUYcap, SELLcap, BOTHcap)
-combination = (0.4, 0, 0, 0.0)
+combination = (0.3, 0, 0, 0.1)
 
 # one dict per region: metrics DataFrame and nodes whose clusters are plotted
 nodes = [
-    {"df": df_iberian, "nodes": ["ES0 11"], "title": REGION_IBERIAN},
-    {"df": df_nordic, "nodes": ["DK1 0"], "title": REGION_NORDIC},
+    {"df": df_iberian, "nodes": ["ES0 11","ES0 4"], "title": REGION_IBERIAN},
+    {"df": df_nordic, "nodes": ["DK1 0", "GB2 4"], "title": REGION_NORDIC},
 ]
 
 load_durations_combination = plot_load_duration_curves_combination(
     combination, nodes,
-    save_path=PICTURES_DIR / "FPoffgridClusterLoadDurationCurves.pdf",
+    save_path=PICTURES_DIR / "HyClusterLoadDurationCurves.pdf",
 )
 
 self_supply_combination = plot_cluster_self_supply_violins_combination(
     combination, nodes,
-   # save_path=PICTURES_DIR / "HyClusterSelfSupplyViolins.pdf",
+   save_path=PICTURES_DIR / "HyClusterSelfSupplyViolins.pdf",
 )
 
 # %%
