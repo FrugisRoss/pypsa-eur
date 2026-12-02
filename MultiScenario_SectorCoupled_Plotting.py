@@ -279,6 +279,35 @@ def co2_captured_total(n) -> float:
     return leaving / 1e6
 
 
+def co2_captured_cluster_share(n) -> float:
+    """
+    Share of the total CO2 captured that is captured in the industrial
+    clusters [%] for a single loaded network:
+
+        CO2 arriving at the '{node} co2 stored renewable cluster' buses
+        / Total CO2 captured (co2_captured_total)
+
+    The CO2 arriving at those buses is the sum of the negative p (taken as
+    absolute value) of the links at those buses over all the nodes and over
+    all the snapshots (weighted by snapshot_weightings).
+    """
+    total = co2_captured_total(n)
+    if total <= 0:
+        return 0.0
+
+    weights = n.snapshot_weightings.generators
+
+    arriving = 0.0
+    for col in n.links.columns[n.links.columns.str.fullmatch(r"bus\d+")]:
+        links = n.links.index[n.links[col].fillna("").str.endswith(
+            " co2 stored renewable cluster"
+        )]
+        flows = n.links_t[f"p{col[3:]}"]
+        flows = flows[flows.columns.intersection(links)].clip(upper=0)
+        arriving += -flows.multiply(weights, axis=0).sum().sum()
+    return arriving / 1e6 / total * 100
+
+
 # Column name -> function computing that column from a single loaded network.
 NETWORK_METRICS = {
     "CO₂ Captured in the Clusters [Mt/a]": co2_captured_cluster,
@@ -287,6 +316,7 @@ NETWORK_METRICS = {
     "Share of Curtailment in the Clusters [%]": curtailment_share_cluster,
     "Share of Installed Cluster Renewable Potential [%]": installed_potential_share_cluster,
     "Total CO₂ Captured [Mt/a]": co2_captured_total,
+    "Share of CO₂ Captured in the Clusters[%]": co2_captured_cluster_share,
 }
 
 
@@ -2089,6 +2119,41 @@ def cluster_mean_price(n) -> pd.Series:
     return mean_price
 
 
+def cluster_mean_price_difference(
+    n, min_capacity=10.0, techs=("solar", "solar-hsat", "onwind")
+) -> pd.Series:
+    """
+    Difference between the electricity price inside the renewable cluster
+    of every node and the price of the node itself (outside the cluster),
+    averaged over the year (weighted by the snapshot weightings), in €/MWh:
+    mean_t(price('<node> renewable cluster', t) - price('<node>', t)).
+    Negative values mean the cluster is cheaper than its node. The Series is
+    indexed by node name.
+
+    Only the clusters whose generators of ``techs`` (solar + solar-hsat +
+    onwind) have a total p_nom_opt > ``min_capacity`` (MW) are included.
+    """
+    weights = n.snapshot_weightings.generators
+    marginal_price = n.buses_t.marginal_price
+
+    # total cluster generator capacity per node
+    gens = pd.concat([cluster_generators(n, tech) for tech in techs])
+    capacity = gens.groupby("node").p_nom_opt.sum()
+    built_nodes = capacity.index[capacity > min_capacity]
+
+    cluster_buses = marginal_price.columns[
+        marginal_price.columns.str.endswith(" renewable cluster")
+    ]
+    nodes = cluster_buses.str.removesuffix(" renewable cluster")
+    # only the built clusters whose node bus also has a price
+    keep = nodes.isin(marginal_price.columns) & nodes.isin(built_nodes)
+    cluster_buses, nodes = cluster_buses[keep], nodes[keep]
+
+    diff = marginal_price[cluster_buses].values - marginal_price[nodes].values
+    diff = pd.DataFrame(diff, index=marginal_price.index, columns=nodes)
+    return diff.mul(weights, axis=0).sum() / weights.sum()
+
+
 # The font family is fixed on each text when it is created, so the whole
 # figure has to be built inside this context; the mathtext italics (wildcard
 # names in the titles) use the italic of the same font.
@@ -2112,8 +2177,8 @@ def plot_cluster_electricity_balance_maps_two_regions(
     max_fig_height=13.6,
     supply_ncol=1,
     consumption_ncol=1,
-    price_cmap="Greens",
-    price_label="Mean cluster electricity price",
+    price_cmap="RdBu_r",
+    price_label="Δ mean electricity price (cluster − node)",
     price_unit="€/MWh",
     colorbar_width=1.6,
     save_path=None,
@@ -2139,7 +2204,8 @@ def plot_cluster_electricity_balance_maps_two_regions(
     region_cases : list of dict
         One dict per region (column) with keys 'df' (metrics DataFrame with
         the network paths), 'combinations' (list of (CR, BUYcap, SELLcap,
-        BOTHcap)), 'regions' (GeoDataFrame indexed by node name),
+        BOTHcap, "map title"); the string is the title of the map of that
+        combination), 'regions' (GeoDataFrame indexed by node name),
         'boundaries' ([lon_min, lon_max, lat_min, lat_max]) and 'title'.
     circle_scale : float
         Radius of a 1 ``unit`` semicircle as a fraction of the map width
@@ -2162,9 +2228,11 @@ def plot_cluster_electricity_balance_maps_two_regions(
     supply_ncol, consumption_ncol : int
         Number of columns of the supply and of the consumption legend.
     price_cmap, price_label, price_unit :
-        The region of every node is coloured by the electricity price of its
-        renewable cluster averaged over the year (see cluster_mean_price),
-        on a scale common to all the maps; the other regions are left
+        The region of every node is coloured by the yearly mean difference
+        between the electricity price of its renewable cluster and the price
+        of the node (see cluster_mean_price_difference; only clusters with
+        more than 10 MW of solar + solar-hsat + onwind), on a diverging scale
+        centred on 0 and common to all the maps; the other regions are left
         uncoloured. Only the nodes with a semicircle (radius > 0) are
         coloured, and only they set the colour scale. The colorbar, titled ``price_label [price_unit]``, is placed
         after the supply and consumption legends.
@@ -2182,28 +2250,30 @@ def plot_cluster_electricity_balance_maps_two_regions(
     # --------------------------------------------------
     # Data: networks of every region in the order of its combinations
     # --------------------------------------------------
-    panels = []  # per region: list of (combination, network, balance)
-    prices = []  # per region: list of mean cluster price per node
+    panels = []  # per region: list of (combination, network, balance, map title)
+    prices = []  # per region: list of mean cluster - node price per node
     carrier_colors = {}
     for case in region_cases:
-        rows = filter_networks(case["df"], case["combinations"])
+        # every entry is (CR, BUYcap, SELLcap, BOTHcap, "map title")
+        entries = case["combinations"]
+        rows = filter_networks(case["df"], [entry[:4] for entry in entries])
         paths = {(r.CR, r.BUYcap, r.SELLcap, r.BOTHcap): r.path for r in rows.itertuples()}
         region_panels = []
         region_prices = []
-        for combo in case["combinations"]:
+        for *combo, map_title in entries:
             match = [k for k in paths if np.allclose(k, combo)]
             if not match:
                 continue
             n = pypsa.Network(str(paths[match[0]]))
             bus_size = cluster_electricity_balance(n, nodes=nodes, unit=unit)
-            region_panels.append((match[0], n, bus_size))
+            region_panels.append((match[0], n, bus_size, map_title))
             # price colour only where a semicircle is drawn: radius
             # sqrt(total) * unit_radius > 0 for the supply or consumption half
             supply = bus_size.clip(lower=0).groupby(level="bus").sum()
             consumption = bus_size.clip(upper=0).abs().groupby(level="bus").sum()
             radius = np.sqrt(np.maximum(supply, consumption))
             drawn_nodes = radius.index[radius > 0]
-            price = cluster_mean_price(n).reindex(case["regions"].index)
+            price = cluster_mean_price_difference(n).reindex(case["regions"].index)
             region_prices.append(price.where(price.index.isin(drawn_nodes)))
 
             for c in bus_size.index.unique("carrier"):
@@ -2216,7 +2286,9 @@ def plot_cluster_electricity_balance_maps_two_regions(
 
     # price colour scale common to all the maps (nodes shown on the maps only)
     shown_price = pd.concat([p for region_prices in prices for p in region_prices]).dropna()
-    price_norm = plt.Normalize(vmin=shown_price.min(), vmax=shown_price.max())
+    # symmetric around 0, so white = no price difference
+    price_lim = max(shown_price.abs().max(), 1e-6)
+    price_norm = plt.Normalize(vmin=-price_lim, vmax=price_lim)
     price_cmap = plt.get_cmap(price_cmap)
 
     def get_label(c):
@@ -2224,7 +2296,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
 
     # split the technologies in supply and consumption; the ones appearing
     # on both sides go where they are larger (summed over all the maps)
-    all_sizes = pd.concat([bus_size for region_panels in panels for _, _, bus_size in region_panels])
+    all_sizes = pd.concat([bus_size for region_panels in panels for _, _, bus_size, _ in region_panels])
     supply_total = all_sizes[all_sizes > 0].groupby(level="carrier").sum()
     consumption_total = all_sizes[all_sizes < 0].abs().groupby(level="carrier").sum()
     supp_carriers = sorted(
@@ -2306,9 +2378,9 @@ def plot_cluster_electricity_balance_maps_two_regions(
     probe = plt.figure()
     probe_renderer = probe.canvas.get_renderer()
     title_w = max(
-        probe.text(0, 0, italic_combination_label(key), fontsize=panel_title_size)
+        probe.text(0, 0, map_title, fontsize=panel_title_size)
         .get_window_extent(probe_renderer).width / probe.dpi
-        for region_panels in panels for key, _, _ in region_panels
+        for region_panels in panels for _, _, _, map_title in region_panels
     )
     plt.close(probe)
     wspace = max(wspace, title_w + title_pad - map_w)
@@ -2365,7 +2437,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
     ):
         regions_crs = case["regions"].to_crs(crs.proj4_init)
 
-        for ax, (key, n, bus_size), price in zip(region_axes, region_panels, region_prices):
+        for ax, (key, n, bus_size, map_title), price in zip(region_axes, region_panels, region_prices):
             ax.set_extent(extent, crs=crs)
             ax.add_feature(cfeature.OCEAN, facecolor="white", zorder=0)
             ax.add_feature(cfeature.LAND, facecolor="whitesmoke", zorder=0)
@@ -2429,7 +2501,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
                         ax.add_patch(poly)
                         theta1 = theta2
 
-            ax.set_title(italic_combination_label(key), fontsize=panel_title_size)
+            ax.set_title(map_title, fontsize=panel_title_size)
 
     # --------------------------------------------------
     # Check of the circle sizes: measure, on the rendered maps, the radius
@@ -2573,7 +2645,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
     plt.show()
 
     return [
-        {key: bus_size for key, _, bus_size in region_panels} for region_panels in panels
+        {key: bus_size for key, _, bus_size, _ in region_panels} for region_panels in panels
     ]
 
 
@@ -3441,6 +3513,7 @@ for axis, fixed, axis_range, axis_title in [
     fig.savefig(PICTURES_DIR / f"heatmap_co2price_{axis}.pdf", bbox_inches="tight")
     plt.show()
 
+#%%
 VALUE_COLS = [
     # ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
     # ("CO₂ Price [€/ton]", "Reds"),
@@ -3448,6 +3521,7 @@ VALUE_COLS = [
     # ("Share of Curtailment in the Clusters [%]", YELLOWS),
     ("Total CO₂ Captured [Mt/a]", "Purples"),
     ("Share of Installed Cluster Renewable Potential [%]", "Greens"),
+    ("Share of CO₂ Captured in the Clusters[%]", "Blues")
 ]
 
 
@@ -3470,7 +3544,7 @@ for axis, fixed, axis_range, axis_title in [
         axis_range=axis_range,
         axis_title=axis_title,
     )
-    fig.savefig(PICTURES_DIR / f"heatmap_{axis}_perspectives_abs.pdf", bbox_inches="tight")
+    fig.savefig(PICTURES_DIR / f"heatmap_{axis}_perspectives.pdf", bbox_inches="tight")
     plt.show()
 
 #%%
@@ -3709,7 +3783,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
     [
         {
             "df": df_iberian,
-            # (CR, BUYcap, SELLcap, BOTHcap)
+            # (CR, BUYcap, SELLcap, BOTHcap, "map title")
             "combinations": [
                 # (0.4, 0, 0, 0),
                 # (0.1, 0, 0, 0.1),
@@ -3719,8 +3793,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0, 0.1),
                 # (0.4, 0, 0.1, 0),
                 # (0.0, 0, 0.2, 0),
-                (0.3, 0, 0, 0.1),
-                (0.1, 0, 0, 0.3),
+                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2)
 
             ],
@@ -3731,7 +3805,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
         },
         {
             "df": df_nordic,
-            # (CR, BUYcap, SELLcap, BOTHcap)
+            # (CR, BUYcap, SELLcap, BOTHcap, "map title")
             "combinations": [
                 # (0.3, 0, 0, 0),
                 # (0, 0, 0, 0.1),
@@ -3741,8 +3815,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0.1, 0),
                 # (0.4, 0, 0.1, 0),
                 # (0.0, 0, 0.2, 0),
-                (0.3, 0, 0, 0.1),
-                (0.1, 0, 0, 0.3),
+                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2)
 
             ],
