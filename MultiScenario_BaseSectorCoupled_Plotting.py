@@ -462,8 +462,8 @@ def plot_co2_stored_balance_maps(
                         verts,
                         closed=True,
                         facecolor=carrier_colors[tech],
-                        edgecolor="white",
-                        linewidth=0.3,
+                        edgecolor="none",
+                        linewidth=0,
                         zorder=3,
                     )
                     ax.add_patch(poly)

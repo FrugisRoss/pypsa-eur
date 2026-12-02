@@ -3896,8 +3896,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0, 0.1, "40% Cost Reduction, 10% Bidirectional Grid Cap"),
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
-                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
-                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
+                # (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                # (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],
@@ -3910,7 +3910,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
             "df": df_nordic,
             # (CR, BUYcap, SELLcap, BOTHcap, "map title")
             "combinations": [
-                # (0.4, 0, 0, 0, "30% Cost Reduction, No Grid Cap"),
+                # (0.3, 0, 0, 0, "30% Cost Reduction, No Grid Cap"),
                 # (0, 0, 0, 0.1, "0% Cost Reduction, 10% Bidirectional Grid Cap"),
                 # (0.0, 0, 0, 0.5, "0% Cost Reduction, 50% Bidirectional Grid Cap"),
                 #(0.3, 0.25, 0, 0, "30% Cost Reduction, 25% Buy Grid Cap"),
@@ -3918,8 +3918,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
-                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
-                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
+                # (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                # (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],
@@ -3931,7 +3931,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
     ],
     config_plotting,
     label_to_colors,
-     save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
+    #  save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
 )
 
 # %%
@@ -3939,22 +3939,22 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
 # clusters of selected nodes of both regions, for one combination
 
 # (CR, BUYcap, SELLcap, BOTHcap)
-combination = (0.3, 0, 0, 0.1)
+combination = (0.0, 0, 0, 0.5)
 
 # one dict per region: metrics DataFrame and nodes whose clusters are plotted
 nodes = [
-    {"df": df_iberian, "nodes": ["ES0 11","ES0 4"], "title": REGION_IBERIAN},
-    {"df": df_nordic, "nodes": ["DK1 0", "GB2 4"], "title": REGION_NORDIC},
+    {"df": df_iberian, "nodes": ["ES0 11"], "title": REGION_IBERIAN},
+    {"df": df_nordic, "nodes": ["GB2 4"], "title": REGION_NORDIC},
 ]
 
 load_durations_combination = plot_load_duration_curves_combination(
     combination, nodes,
-    save_path=PICTURES_DIR / "HyClusterLoadDurationCurves.pdf",
+    save_path=PICTURES_DIR / "HyPPClusterLoadDurationCurves.pdf",
 )
 
 self_supply_combination = plot_cluster_self_supply_violins_combination(
     combination, nodes,
-   save_path=PICTURES_DIR / "HyClusterSelfSupplyViolins.pdf",
+   save_path=PICTURES_DIR / "HyPPClusterSelfSupplyViolins.pdf",
 )
 
 # %%
