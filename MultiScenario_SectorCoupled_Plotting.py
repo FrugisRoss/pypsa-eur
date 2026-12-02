@@ -2120,13 +2120,15 @@ def cluster_mean_price(n) -> pd.Series:
 
 
 def cluster_mean_price_difference(
-    n, min_capacity=10.0, techs=("solar", "solar-hsat", "onwind")
+    n, min_capacity=10.0, techs=("solar", "solar-hsat", "onwind"), relative=False
 ) -> pd.Series:
     """
     Difference between the electricity price inside the renewable cluster
     of every node and the price of the node itself (outside the cluster),
     averaged over the year (weighted by the snapshot weightings), in €/MWh:
     mean_t(price('<node> renewable cluster', t) - price('<node>', t)).
+    With ``relative=True`` it is instead expressed in % of the mean price of
+    the node: 100 * mean_t(cluster - node) / mean_t(node).
     Negative values mean the cluster is cheaper than its node. The Series is
     indexed by node name.
 
@@ -2151,7 +2153,13 @@ def cluster_mean_price_difference(
 
     diff = marginal_price[cluster_buses].values - marginal_price[nodes].values
     diff = pd.DataFrame(diff, index=marginal_price.index, columns=nodes)
-    return diff.mul(weights, axis=0).sum() / weights.sum()
+    mean_diff = diff.mul(weights, axis=0).sum() / weights.sum()
+    if not relative:
+        return mean_diff
+    mean_node_price = (
+        marginal_price[nodes].mul(weights, axis=0).sum() / weights.sum()
+    )
+    return 100 * mean_diff / mean_node_price
 
 
 # The font family is fixed on each text when it is created, so the whole
@@ -2178,8 +2186,8 @@ def plot_cluster_electricity_balance_maps_two_regions(
     supply_ncol=1,
     consumption_ncol=1,
     price_cmap="RdBu_r",
-    price_label="Δ mean electricity price (cluster − node)",
-    price_unit="€/MWh",
+    price_label="Δ mean electricity price (cluster − node), share of node price",
+    price_unit="%",
     colorbar_width=1.6,
     save_path=None,
 ):
@@ -2230,7 +2238,8 @@ def plot_cluster_electricity_balance_maps_two_regions(
     price_cmap, price_label, price_unit :
         The region of every node is coloured by the yearly mean difference
         between the electricity price of its renewable cluster and the price
-        of the node (see cluster_mean_price_difference; only clusters with
+        of the node, in % of the yearly mean price of the node (see
+        cluster_mean_price_difference with relative=True; only clusters with
         more than 10 MW of solar + solar-hsat + onwind), on a diverging scale
         centred on 0 and common to all the maps; the other regions are left
         uncoloured. Only the nodes with a semicircle (radius > 0) are
@@ -2273,7 +2282,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
             consumption = bus_size.clip(upper=0).abs().groupby(level="bus").sum()
             radius = np.sqrt(np.maximum(supply, consumption))
             drawn_nodes = radius.index[radius > 0]
-            price = cluster_mean_price_difference(n).reindex(case["regions"].index)
+            price = cluster_mean_price_difference(n, relative=True).reindex(case["regions"].index)
             region_prices.append(price.where(price.index.isin(drawn_nodes)))
 
             for c in bus_size.index.unique("carrier"):
@@ -3785,17 +3794,17 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
             "df": df_iberian,
             # (CR, BUYcap, SELLcap, BOTHcap, "map title")
             "combinations": [
-                # (0.4, 0, 0, 0),
-                # (0.1, 0, 0, 0.1),
-                # (0.0, 0, 0, 0.5),
-                # (0.4, 0.25, 0, 0),
-                # (0.1, 0, 0.1, 0),
-                # (0.4, 0, 0, 0.1),
-                # (0.4, 0, 0.1, 0),
-                # (0.0, 0, 0.2, 0),
+                #  (0.4, 0, 0, 0, "40% Cost Reduction, No Grid Cap"),
+                # (0.1, 0, 0, 0.1, "10% Cost Reduction, 10% Bidirectional Grid Cap"),
+                # (0.0, 0, 0, 0.5, "0% Cost Reduction, 50% Bidirectional Grid Cap"),
+                # (0.4, 0.25, 0, 0, "40% Cost Reduction, 25% Buy Grid Cap"),
+                # (0.1, 0, 0.1, 0, "10% Cost Reduction, 10% Sell Grid Cap"),
+                # (0.4, 0, 0, 0.1, "40% Cost Reduction, 10% Bidirectional Grid Cap"),
+                # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
+                # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
                 (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
                 (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
-                # (0.2, 0, 0, 0.2)
+                # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],
             "regions": regions_iberian,
@@ -3807,17 +3816,17 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
             "df": df_nordic,
             # (CR, BUYcap, SELLcap, BOTHcap, "map title")
             "combinations": [
-                # (0.3, 0, 0, 0),
-                # (0, 0, 0, 0.1),
-                # (0.0, 0, 0, 0.5),
-                #(0.3, 0.25, 0, 0),
-                # (0, 0, 0.1, 0),
-                # (0.4, 0, 0.1, 0),
-                # (0.4, 0, 0.1, 0),
-                # (0.0, 0, 0.2, 0),
+                # (0.4, 0, 0, 0, "30% Cost Reduction, No Grid Cap"),
+                # (0, 0, 0, 0.1, "0% Cost Reduction, 10% Bidirectional Grid Cap"),
+                # (0.0, 0, 0, 0.5, "0% Cost Reduction, 50% Bidirectional Grid Cap"),
+                #(0.3, 0.25, 0, 0, "30% Cost Reduction, 25% Buy Grid Cap"),
+                # (0, 0, 0.1, 0, "0% Cost Reduction, 10% Sell Grid Cap"),
+                # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
+                # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
+                # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
                 (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
                 (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
-                # (0.2, 0, 0, 0.2)
+                # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],
             "regions": regions_nordic,
@@ -3828,7 +3837,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
     ],
     config_plotting,
     label_to_colors,
-    save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmap.pdf",
+    save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
 )
 
 # %%
