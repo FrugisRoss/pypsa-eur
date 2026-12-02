@@ -2162,6 +2162,84 @@ def cluster_mean_price_difference(
     return 100 * mean_diff / mean_node_price
 
 
+def cluster_demand_weighted_price_difference(
+    n,
+    min_capacity=10.0,
+    techs=("solar", "solar-hsat", "onwind"),
+    link_names=("H2 Electrolysis", "urban decentral DAC", "methanolisation", "Fischer-Tropsch"),
+    demand_bus_carriers=("AC", "low voltage"),
+) -> pd.Series:
+    """
+    Relative difference, in %, between the demand-weighted electricity price
+    inside the renewable cluster of every node and the one of the node
+    itself (outside the cluster): 100 * (P_cluster - P_node) / P_node, with
+
+        P_bus = sum_t(price(bus, t) * D(t)) / sum_t(D(t))
+
+    (snapshot weightings included) and the same weight D(t) for both buses:
+    electricity consumed in the cluster by the ``link_names`` plants (at
+    their port on the '<node> renewable cluster' bus) + electricity demand
+    of the node (loads on the ``demand_bus_carriers`` buses at the node,
+    cluster buses excluded). Negative values mean the cluster is cheaper
+    than its node. The Series is indexed by node name.
+
+    Only the clusters whose generators of ``techs`` (solar + solar-hsat +
+    onwind) have a total p_nom_opt > ``min_capacity`` (MW) are included.
+    """
+    weights = n.snapshot_weightings.generators
+    marginal_price = n.buses_t.marginal_price
+    snapshots = marginal_price.index
+
+    # total cluster generator capacity per node
+    gens = pd.concat([cluster_generators(n, tech) for tech in techs])
+    capacity = gens.groupby("node").p_nom_opt.sum()
+    built_nodes = capacity.index[capacity > min_capacity]
+
+    cluster_buses = marginal_price.columns[
+        marginal_price.columns.str.endswith(" renewable cluster")
+    ]
+    nodes = cluster_buses.str.removesuffix(" renewable cluster")
+    # only the built clusters whose node bus also has a price
+    keep = nodes.isin(marginal_price.columns) & nodes.isin(built_nodes)
+    cluster_buses, nodes = cluster_buses[keep], nodes[keep]
+
+    # electricity consumed in the cluster by the plants: p at the port of
+    # each link connected to the cluster bus (Fischer-Tropsch has none)
+    ports = [c[3:] for c in n.links.columns if c.startswith("bus") and c[3:].isdigit()]
+    consumption = pd.DataFrame(0.0, index=snapshots, columns=nodes)
+    for name in link_names:
+        links = cluster_links(n, name)
+        links = links[links.node.isin(nodes)]
+        for port in ports:
+            at = links.index[links[f"bus{port}"] == links.node + " renewable cluster"]
+            if at.empty:
+                continue
+            p = n.links_t[f"p{port}"].reindex(columns=at, fill_value=0.0)
+            consumption += (
+                p.T.groupby(links.node[at]).sum().T.reindex(columns=nodes, fill_value=0.0)
+            )
+
+    # electricity demand of the node, outside the cluster
+    load_bus = n.loads.bus
+    loads = n.loads.index[
+        load_bus.map(n.buses.carrier).isin(demand_bus_carriers)
+        & ~load_bus.str.endswith(" renewable cluster")
+    ]
+    demand = (
+        n.loads_t.p.reindex(columns=loads, fill_value=0.0)
+        .T.groupby(load_bus[loads].map(n.buses.location))
+        .sum()
+        .T.reindex(columns=nodes, fill_value=0.0)
+    )
+
+    weight = (consumption + demand).mul(weights, axis=0)
+    cluster_price = marginal_price[cluster_buses].set_axis(nodes, axis=1)
+    node_price = marginal_price[nodes]
+    p_cluster = (cluster_price * weight).sum() / weight.sum()
+    p_node = (node_price * weight).sum() / weight.sum()
+    return 100 * (p_cluster - p_node) / p_node
+
+
 # The font family is fixed on each text when it is created, so the whole
 # figure has to be built inside this context; the mathtext italics (wildcard
 # names in the titles) use the italic of the same font.
@@ -2185,8 +2263,10 @@ def plot_cluster_electricity_balance_maps_two_regions(
     max_fig_height=13.6,
     supply_ncol=1,
     consumption_ncol=1,
-    price_cmap="RdBu_r",
-    price_label="Δ mean electricity price (cluster − node), share of node price",
+    price_cmap="PRGn_r",
+    price_cmap_range=(0.15, 0.85),
+    no_data_color="#d9d9d9",
+    price_label="Δ demand-weighted electricity price (cluster − node), share of node price",
     price_unit="%",
     colorbar_width=1.6,
     save_path=None,
@@ -2236,15 +2316,23 @@ def plot_cluster_electricity_balance_maps_two_regions(
     supply_ncol, consumption_ncol : int
         Number of columns of the supply and of the consumption legend.
     price_cmap, price_label, price_unit :
-        The region of every node is coloured by the yearly mean difference
-        between the electricity price of its renewable cluster and the price
-        of the node, in % of the yearly mean price of the node (see
-        cluster_mean_price_difference with relative=True; only clusters with
+        The region of every node is coloured by the difference between the
+        demand-weighted electricity price of its renewable cluster and the
+        one of the node, in % of the latter (see
+        cluster_demand_weighted_price_difference; only clusters with
         more than 10 MW of solar + solar-hsat + onwind), on a diverging scale
         centred on 0 and common to all the maps; the other regions are left
         uncoloured. Only the nodes with a semicircle (radius > 0) are
         coloured, and only they set the colour scale. The colorbar, titled ``price_label [price_unit]``, is placed
         after the supply and consumption legends.
+    price_cmap_range : (float, float)
+        Part of ``price_cmap`` used, from 0 to 1 (e.g. (0.15, 0.85) leaves
+        out the darkest 15% at both ends); keep it symmetric around 0.5 so
+        that a 0 difference stays at the centre colour.
+    no_data_color :
+        Colour of the land with no price (regions without a coloured
+        cluster and land outside the regions), distinct from the white of
+        a 0 difference.
     colorbar_width : float
         Minimum width of the colorbar in inches (widened to its title).
     save_path : str or Path, optional
@@ -2282,7 +2370,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
             consumption = bus_size.clip(upper=0).abs().groupby(level="bus").sum()
             radius = np.sqrt(np.maximum(supply, consumption))
             drawn_nodes = radius.index[radius > 0]
-            price = cluster_mean_price_difference(n, relative=True).reindex(case["regions"].index)
+            price = cluster_demand_weighted_price_difference(n).reindex(case["regions"].index)
             region_prices.append(price.where(price.index.isin(drawn_nodes)))
 
             for c in bus_size.index.unique("carrier"):
@@ -2298,7 +2386,12 @@ def plot_cluster_electricity_balance_maps_two_regions(
     # symmetric around 0, so white = no price difference
     price_lim = max(shown_price.abs().max(), 1e-6)
     price_norm = plt.Normalize(vmin=-price_lim, vmax=price_lim)
-    price_cmap = plt.get_cmap(price_cmap)
+    # only the central part of the colormap, for softer colours at the ends
+    # (symmetric around 0.5, so a 0 difference stays white)
+    cmap_lo, cmap_hi = price_cmap_range
+    price_cmap = mcolors.LinearSegmentedColormap.from_list(
+        "price_cmap", plt.get_cmap(price_cmap)(np.linspace(cmap_lo, cmap_hi, 256))
+    )
 
     def get_label(c):
         return c.replace(" renewable cluster", "")
@@ -2449,11 +2542,12 @@ def plot_cluster_electricity_balance_maps_two_regions(
         for ax, (key, n, bus_size, map_title), price in zip(region_axes, region_panels, region_prices):
             ax.set_extent(extent, crs=crs)
             ax.add_feature(cfeature.OCEAN, facecolor="white", zorder=0)
-            ax.add_feature(cfeature.LAND, facecolor="whitesmoke", zorder=0)
-            # regions coloured by the mean price of the cluster at the node,
-            # with the borders between the nodes
+            # land without a price in grey, distinct from the white of a 0 difference
+            ax.add_feature(cfeature.LAND, facecolor=no_data_color, zorder=0)
+            # regions coloured by the price difference of the cluster at the
+            # node, with the borders between the nodes
             region_colors = [
-                "none" if np.isnan(v) else mcolors.to_hex(price_cmap(price_norm(v)))
+                no_data_color if np.isnan(v) else mcolors.to_hex(price_cmap(price_norm(v)))
                 for v in price.reindex(regions_crs.index)
             ]
             regions_crs.plot(
@@ -2503,8 +2597,8 @@ def plot_cluster_electricity_balance_maps_two_regions(
                             verts,
                             closed=True,
                             facecolor=carrier_colors[tech],
-                            edgecolor="white",
-                            linewidth=0.3,
+                            edgecolor="none",
+                            linewidth=0,
                             zorder=3,
                         )
                         ax.add_patch(poly)
@@ -3831,13 +3925,13 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
             ],
             "regions": regions_nordic,
             # Germany, Denmark, UK, Netherlands, Sweden and Norway
-            "boundaries": [-10, 20, 47, 70],
+            "boundaries": [-9, 18, 47, 63],
             "title": "North Sea Region",
         },
     ],
     config_plotting,
     label_to_colors,
-    save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
+     save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
 )
 
 # %%
