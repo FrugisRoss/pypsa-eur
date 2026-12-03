@@ -308,6 +308,19 @@ def co2_captured_cluster_share(n) -> float:
     return arriving / 1e6 / total * 100
 
 
+def ft_fuel_produced_cluster(n) -> float:
+    """
+    FT fuel produced in the industrial clusters [TWh/y] for a single loaded
+    network: the output (p1, negative in PyPSA convention, so taken with a
+    minus sign) of the 'Fischer-Tropsch renewable cluster' links, summed over
+    all the nodes and over all the snapshots (weighted by snapshot_weightings).
+    """
+    weights = n.snapshot_weightings.generators
+    p1 = n.links_t.p1
+    p1 = p1.loc[:, p1.columns.str.contains("Fischer-Tropsch renewable cluster")]
+    return -p1.multiply(weights, axis=0).sum().sum() / 1e6
+
+
 # Column name -> function computing that column from a single loaded network.
 NETWORK_METRICS = {
     "CO₂ Captured in the Clusters [Mt/a]": co2_captured_cluster,
@@ -317,6 +330,7 @@ NETWORK_METRICS = {
     "Share of Installed Cluster Renewable Potential [%]": installed_potential_share_cluster,
     "Total CO₂ Captured [Mt/a]": co2_captured_total,
     "Share of CO₂ Captured in the Clusters[%]": co2_captured_cluster_share,
+    "FT Fuel Produced in the Clusters [TWh/y]": ft_fuel_produced_cluster,
 }
 
 
@@ -3939,22 +3953,42 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
 # clusters of selected nodes of both regions, for one combination
 
 # (CR, BUYcap, SELLcap, BOTHcap)
-combination = (0.0, 0, 0, 0.5)
+combination = (0.3, 0, 0, 0.1)
 
 # one dict per region: metrics DataFrame and nodes whose clusters are plotted
 nodes = [
     {"df": df_iberian, "nodes": ["ES0 11"], "title": REGION_IBERIAN},
-    {"df": df_nordic, "nodes": ["GB2 4"], "title": REGION_NORDIC},
+    {"df": df_nordic, "nodes": ["DK1 0","GB2 4"], "title": REGION_NORDIC},
 ]
 
 load_durations_combination = plot_load_duration_curves_combination(
     combination, nodes,
-    save_path=PICTURES_DIR / "HyPPClusterLoadDurationCurves.pdf",
+    # save_path=PICTURES_DIR / "HyPPClusterLoadDurationCurves.pdf",
+)
+
+# self_supply_combination = plot_cluster_self_supply_violins_combination(
+#     combination, nodes,
+# #    save_path=PICTURES_DIR / "HyPPClusterSelfSupplyViolins.pdf",
+# )
+
+# %%
+
+combination = (0.3, 0, 0.1, 0)
+
+# one dict per region: metrics DataFrame and nodes whose clusters are plotted
+nodes = [
+    {"df": df_iberian, "nodes": ["ES0 11"], "title": REGION_IBERIAN},
+    {"df": df_nordic, "nodes": ["DK1 0","GB2 4"], "title": REGION_NORDIC},
+]
+
+load_durations_combination = plot_load_duration_curves_combination(
+    combination, nodes,
+    # save_path=PICTURES_DIR / "HyPPClusterLoadDurationCurves.pdf",
 )
 
 self_supply_combination = plot_cluster_self_supply_violins_combination(
     combination, nodes,
-   save_path=PICTURES_DIR / "HyPPClusterSelfSupplyViolins.pdf",
+#    save_path=PICTURES_DIR / "HyPPClusterSelfSupplyViolins.pdf",
 )
 
 # %%

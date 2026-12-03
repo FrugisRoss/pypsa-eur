@@ -2465,8 +2465,103 @@ def plot_cluster_self_supply_violin(n, node):
     return share, weighted_avg
 
 
+def cluster_internal_external_supply(n, node):
+    """
+    Electricity supplied to the renewable cluster of ``node`` in every
+    snapshot [MW]:
+      - internal: output of the cluster generators (onwind, solar,
+        solar-hsat ... '<node> ... renewable cluster' generators)
+      - battery: discharge of the '<node> battery discharger renewable
+        cluster' link into the cluster bus (bus1; -p1, positive when
+        discharging)
+      - external: electricity bought from the grid. Both grid links have
+        bus0 = '<node>' (grid) and bus1 = '<node> renewable cluster', so a
+        positive p0 means electricity flowing into the cluster:
+          * '<node> electricity renewable cluster back': buy-only link
+            (p_min_pu = 0), its p0 is always >= 0
+          * '<node> electricity renewable cluster both': bidirectional
+            link, only its positive p0 is buying (negative p0 = selling)
+        The sell-only '<node> electricity renewable cluster' link is never
+        counted.
+    Returns (internal, battery, external) as Series indexed by snapshot.
+    """
+    gens = n.generators.index[
+        n.generators.index.str.contains("renewable cluster")
+        & n.generators.index.str.contains(node + " ")
+    ]
+    internal = n.generators_t["p"][gens].clip(lower=0).sum(axis=1)
+
+    battery = pd.Series(0.0, index=n.snapshots)
+    discharger = f"{node} battery discharger renewable cluster"
+    if discharger in n.links_t["p1"].columns:
+        battery = (-n.links_t["p1"][discharger]).clip(lower=0).fillna(0)
+
+    external = pd.Series(0.0, index=n.snapshots)
+    for link in (f"{node} electricity renewable cluster back",
+                 f"{node} electricity renewable cluster both"):
+        if link in n.links_t["p0"].columns:
+            external = external + n.links_t["p0"][link].clip(lower=0).fillna(0)
+    return internal, battery, external
+
+
+def cluster_internal_sold_consumption(n, node):
+    """
+    Electricity consumed at the renewable cluster bus of ``node`` in every
+    snapshot [MW]:
+      - sold: electricity sold to the grid, through
+          * the sell-only '<node> electricity renewable cluster' link
+            (bus0 = cluster, bus1 = grid): -p1, the power delivered to the
+            grid (always >= 0)
+          * the bidirectional '<node> electricity renewable cluster both'
+            link (bus0 = grid, bus1 = cluster): p1 only when positive
+            (power withdrawn from the cluster bus); negative p1 = buying
+      - battery: electricity charged into the battery through the
+        '<node> battery charger renewable cluster' link (p0, bus0 = cluster
+        bus, always >= 0)
+      - internal: everything else withdrawn from the cluster bus, i.e. the
+        positive p of every link port connected to it (electrolyser, DAC,
+        methanolisation, ...) plus loads and storage-unit charging at the
+        bus. The grid links and the battery charger are excluded here.
+    Returns (internal, battery, sold) as Series indexed by snapshot.
+    """
+    bus = f"{node} renewable cluster"
+    sell_link = f"{node} electricity renewable cluster"
+    charger = f"{node} battery charger renewable cluster"
+    excluded = {
+        sell_link,
+        f"{node} electricity renewable cluster back",
+        f"{node} electricity renewable cluster both",
+        charger,
+    }
+
+    battery = pd.Series(0.0, index=n.snapshots)
+    if charger in n.links_t["p0"].columns:
+        battery = n.links_t["p0"][charger].clip(lower=0).fillna(0)
+
+    internal = pd.Series(0.0, index=n.snapshots)
+    for col in n.links.columns[n.links.columns.str.fullmatch(r"bus\d+")]:
+        links = n.links.index[(n.links[col] == bus) & ~n.links.index.isin(excluded)]
+        p = n.links_t[f"p{col[3:]}"]
+        links = p.columns.intersection(links)
+        internal = internal + p[links].clip(lower=0).sum(axis=1)
+
+    loads = n.loads.index[n.loads.bus == bus]
+    internal = internal + n.loads_t.p[n.loads_t.p.columns.intersection(loads)].sum(axis=1)
+    sus = n.storage_units.index[n.storage_units.bus == bus]
+    internal = internal + (-n.storage_units_t.p[
+        n.storage_units_t.p.columns.intersection(sus)]).clip(lower=0).sum(axis=1)
+
+    sold = pd.Series(0.0, index=n.snapshots)
+    if sell_link in n.links_t["p1"].columns:
+        sold = sold + (-n.links_t["p1"][sell_link]).clip(lower=0).fillna(0)
+    both_link = f"{node} electricity renewable cluster both"
+    if both_link in n.links_t["p1"].columns:
+        sold = sold + n.links_t["p1"][both_link].clip(lower=0).fillna(0)
+    return internal.fillna(0), battery, sold
+
+
 def plot_cluster_price_duration_curves(n, node, max_electricity_price, n_base=None, save_path=None,
-                                       max_hours=8760):
+                                       max_hours=8760, supply_panel=True):
     """Price duration curves of the electricity prices shown in
     ``plot_electricity_balance_by_cluster``:
       - inside the cluster   (bus "<node> renewable cluster" in ``n``)
@@ -2478,6 +2573,23 @@ def plot_cluster_price_duration_curves(n, node, max_electricity_price, n_base=No
     If ``save_path`` is given, the figure is saved there (e.g. as a PDF).
     ``max_hours`` limits the x axis, e.g. max_hours=1000 zooms on the
     1000 hours with the highest prices.
+
+    With ``supply_panel`` (and a cluster that is not a hybrid power plant),
+    a second panel below shows, for every snapshot in the order of the
+    price duration curve inside the cluster, the share of the electricity
+    supplied to the cluster by the cluster generators, by the battery
+    discharge and bought from the grid, see cluster_internal_external_supply.
+    Snapshots with no supply at all are left blank. The shares are returned
+    under the keys "Internal supply share [%]", "Battery supply share [%]"
+    and "External supply share [%]", indexed like the price curves (hours
+    from the start of the curve).
+
+    A third panel, in the same snapshot order, shows the share of the
+    electricity consumed at the cluster bus that is consumed inside the
+    cluster, charged into the battery and sold to the grid, see
+    cluster_internal_sold_consumption. Returned under the keys
+    "Internal consumption share [%]", "Battery charging share [%]" and
+    "Sold share [%]".
     """
 
     # only meaningful if the cluster actually runs an electrolyser:
@@ -2517,7 +2629,14 @@ def plot_cluster_price_duration_curves(n, node, max_electricity_price, n_base=No
         curves.append((n_base, node, "Electricity price outside the cluster (baseline)",
                        dict(color="red", linestyle="--", alpha=0.6)))
 
-    fig, ax = plt.subplots(figsize=(10, 5))
+    show_supply = supply_panel and not hybrid
+    if show_supply:
+        fig, (ax, ax_supply, ax_cons) = plt.subplots(
+            3, 1, figsize=(10, 9), sharex=True, layout="constrained",
+            gridspec_kw={"height_ratios": [3, 1.4, 1.4]},
+        )
+    else:
+        fig, ax = plt.subplots(figsize=(10, 5), layout="constrained")
     duration_curves = {}
     for network, bus, label, style in curves:
         hours, prices = duration_curve(network, bus)
@@ -2529,15 +2648,111 @@ def plot_cluster_price_duration_curves(n, node, max_electricity_price, n_base=No
     # y axis fitted to the prices shown in the zoomed window
     visible_min = min(s[s.index < max_hours].min() for s in duration_curves.values())
     ax.set_ylim(bottom=min(0, visible_min * 1.05), top=max_electricity_price * 1.05)
-    ax.set_xlabel("Hours of the year")
     ax.set_ylabel("Electricity price [€/MWh]")
     ax.set_title(f"Electricity price duration curves at {node}",
                  fontsize=13, fontweight="bold")
     ax.grid(linestyle=":", alpha=0.6)
     for spine in ("top", "right"):
         ax.spines[spine].set_visible(False)
-    ax.legend(loc="upper right", frameon=False, fontsize=9)
-    fig.tight_layout()
+    # outside the axes, to the right (aligned with the supply-panel legend)
+    ax.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=9)
+
+    if show_supply:
+        # snapshots in the order of the price duration curve inside the cluster
+        price = n.buses_t.marginal_price[f"{node} renewable cluster"]
+        w = n.snapshot_weightings.generators.loc[price.index]
+        order = price.sort_values(ascending=False).index
+        hours = np.concatenate([[0.0], w.loc[order].cumsum().values])
+
+        internal, battery, external = cluster_internal_external_supply(n, node)
+        internal, battery, external = (
+            internal.loc[order], battery.loc[order], external.loc[order])
+        total = internal + battery + external
+        # no supply at all: share undefined (left blank)
+        total = total.where(total > 1e-6)
+        internal_share = (internal / total * 100.0).clip(0.0, 100.0)
+        battery_share = (battery / total * 100.0).clip(0.0, 100.0)
+        external_share = (100.0 - internal_share - battery_share).clip(0.0, 100.0)
+
+        # stacked tops of the bands; repeat the last value so each snapshot
+        # spans its full weighting
+        def step(values):
+            return np.append(values, values[-1])
+        top_internal = step(internal_share.values)
+        top_battery = step((internal_share + battery_share).clip(upper=100.0).values)
+        top_all = np.where(np.isnan(top_internal), np.nan, 100.0)
+        ax_supply.fill_between(
+            hours, 0, top_internal, step="post",
+            facecolor="#a6dba0", edgecolor="#1b7837", hatch="////", linewidth=0,
+            label="Internal production (cluster generators)",
+        )
+        ax_supply.fill_between(
+            hours, top_internal, top_battery, step="post",
+            facecolor="#fdb863", edgecolor="#b35806", hatch="\\\\\\\\", linewidth=0,
+            label="Battery discharge",
+        )
+        ax_supply.fill_between(
+            hours, top_battery, top_all, step="post",
+            facecolor="#d73027", edgecolor="none", linewidth=0,
+            label="Bought from the grid",
+        )
+        ax_supply.set_ylim(0, 100)
+        ax_supply.set_ylabel("Share of supply [%]")
+        for spine in ("top", "right"):
+            ax_supply.spines[spine].set_visible(False)
+        ax_supply.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0),
+                         frameon=False, fontsize=9)
+
+        # consumption panel: same snapshot order as the supply panel
+        cons_internal, charge, sold = cluster_internal_sold_consumption(n, node)
+        cons_internal, charge, sold = (
+            cons_internal.loc[order], charge.loc[order], sold.loc[order])
+        cons_total = (cons_internal + charge + sold).where(lambda s: s > 1e-6)
+        cons_internal_share = (cons_internal / cons_total * 100.0).clip(0.0, 100.0)
+        charge_share = (charge / cons_total * 100.0).clip(0.0, 100.0)
+        sold_share = (100.0 - cons_internal_share - charge_share).clip(0.0, 100.0)
+
+        top_cons_internal = step(cons_internal_share.values)
+        top_cons_charge = step(
+            (cons_internal_share + charge_share).clip(upper=100.0).values)
+        top_cons_all = np.where(np.isnan(top_cons_internal), np.nan, 100.0)
+        ax_cons.fill_between(
+            hours, 0, top_cons_internal, step="post",
+            facecolor="#94406f", edgecolor="#4f1638", hatch="////", linewidth=0,
+            label="Internal Consumption (cluster demand)",
+        )
+        ax_cons.fill_between(
+            hours, top_cons_internal, top_cons_charge, step="post",
+            facecolor="#d9ef8b", edgecolor="#7a9a01", hatch="\\\\\\\\", linewidth=0,
+            label="Battery charging",
+        )
+        ax_cons.fill_between(
+            hours, top_cons_charge, top_cons_all, step="post",
+            facecolor="#0096ff", edgecolor="none", linewidth=0,
+            label="Sold to the grid",
+        )
+        ax_cons.set_ylim(0, 100)
+        ax_cons.set_ylabel("Share of consumption [%]")
+        ax_cons.set_xlabel("Hours of the year, ordered by the price inside the cluster")
+        for spine in ("top", "right"):
+            ax_cons.spines[spine].set_visible(False)
+        ax_cons.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0),
+                       frameon=False, fontsize=9)
+
+        duration_curves["Internal supply share [%]"] = pd.Series(
+            internal_share.values, index=hours[:-1])
+        duration_curves["Battery supply share [%]"] = pd.Series(
+            battery_share.values, index=hours[:-1])
+        duration_curves["External supply share [%]"] = pd.Series(
+            external_share.values, index=hours[:-1])
+        duration_curves["Internal consumption share [%]"] = pd.Series(
+            cons_internal_share.values, index=hours[:-1])
+        duration_curves["Battery charging share [%]"] = pd.Series(
+            charge_share.values, index=hours[:-1])
+        duration_curves["Sold share [%]"] = pd.Series(
+            sold_share.values, index=hours[:-1])
+    else:
+        ax.set_xlabel("Hours of the year")
     if save_path is not None:
         fig.savefig(save_path, bbox_inches="tight")
     plt.show()
@@ -3707,7 +3922,7 @@ def plot_electricity_production_share_of_base(
 PICTURES_DIR = Path("/work/users/rofrug/projects/pypsa-eur/pictures")
 PICTURES_DIR.mkdir(parents=True, exist_ok=True)
 #%%
-networks_folder=r"results/Iberic40_2035_industrial_clusters_all3hrerun/all/networks"
+networks_folder=r"results/Iberic40_2035_industrial_clusters_all3h_newlinkcap/all/networks"
 config_plotting = yaml.safe_load(Path("config/plotting.default.yaml").read_text())
 regions=gdp.read_file(r'resources/Iberic40_2035_industrial_clusters/all/regions_onshore_base_s_40.geojson').set_index("name")
 
@@ -3724,11 +3939,16 @@ df = pd.DataFrame(records)
 
 
 
-n = pypsa.Network(str(df.loc[(df.CR == 0.1) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.3), "path"].iloc[0]))
+n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
 
 n_base=pypsa.Network(networks_folder+r"/base_s_40_lv1.0_3h_2035.nc")
 
 methanol_merit_order = plot_methanol_merit_order(n_base)
+
+price_curves = plot_cluster_price_duration_curves(n, "ES0 11", max_electricity_price=250, n_base=n_base,
+                                                 save_path=PICTURES_DIR / "PriceDurationCurves_ES0_11.pdf"
+                                                    # max_hours=100
+                                                    )
 
 #%%
 
@@ -3907,8 +4127,16 @@ n_base=pypsa.Network(networks_folder+r"/base_s_100_lv1.0_3h_2035.nc")
 methanol_merit_order = plot_methanol_merit_order(n_base)
 FT_merit_order = plot_FT_merit_order(n_base)
 
-n = pypsa.Network(str(df.loc[(df.CR == 0.5) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
+n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
+price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
+                                                 save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
+                                                )
+n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.1)  & (df.BOTHcap == 0), "path"].iloc[0]))
+price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
+                                                #  save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
+                                                )
 
+#%%
 methanol_merit_order = plot_methanol_merit_order(n)
 FT_merit_order = plot_FT_merit_order(n)
 methanol_cost_breakdown = plot_cheapest_methanol_cost_breakdown(n, 
@@ -3992,7 +4220,8 @@ self_supply_share, self_supply_avg = plot_cluster_self_supply_violin(n, "DK1 0")
 
 
 price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
-                                                  save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf")
+                                                #   save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
+                                                )
 
 methanol_cost_breakdown = plot_cheapest_methanol_cost_breakdown(n, save_path=PICTURES_DIR / "MethanolCostBreakdown_Nordics.pdf")
 
