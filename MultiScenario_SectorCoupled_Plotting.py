@@ -2283,6 +2283,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
     price_label="Δ demand-weighted electricity price (cluster − node), share of node price",
     price_unit="%",
     colorbar_width=1.6,
+    dpi=300,
     save_path=None,
 ):
     """
@@ -2349,6 +2350,11 @@ def plot_cluster_electricity_balance_maps_two_regions(
         a 0 difference.
     colorbar_width : float
         Minimum width of the colorbar in inches (widened to its title).
+    dpi : int
+        Resolution of the saved figure (250-300 recommended). In vector
+        files (PDF/SVG) the map background (land, ocean, regions,
+        coastlines, borders) is rasterized at this resolution; the
+        semicircles, titles and legends stay vector.
     save_path : str or Path, optional
         If given, the figure is saved there.
 
@@ -2619,6 +2625,10 @@ def plot_cluster_electricity_balance_maps_two_regions(
                         theta1 = theta2
 
             ax.set_title(map_title, fontsize=panel_title_size)
+            # background layers (land, ocean, regions, coastlines, borders;
+            # zorder < 2) rasterized at `dpi` to keep vector files (PDF/SVG)
+            # small; the semicircles, titles and legends stay vector
+            ax.set_rasterization_zorder(2)
 
     # --------------------------------------------------
     # Check of the circle sizes: measure, on the rendered maps, the radius
@@ -2757,7 +2767,7 @@ def plot_cluster_electricity_balance_maps_two_regions(
     )
 
     if save_path is not None:
-        fig.savefig(save_path, dpi=300, bbox_inches="tight")
+        fig.savefig(save_path, dpi=dpi, bbox_inches="tight")
 
     plt.show()
 
@@ -3910,8 +3920,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0, 0.1, "40% Cost Reduction, 10% Bidirectional Grid Cap"),
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
-                # (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
-                # (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
+                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],
@@ -3932,8 +3942,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
-                # (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
-                # (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
+                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],
@@ -3945,7 +3955,7 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
     ],
     config_plotting,
     label_to_colors,
-    #  save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
+    save_path=PICTURES_DIR / "ClusterElectricityBalanceMaps_TwoRegionsElHeatmapShare.pdf",
 )
 
 # %%

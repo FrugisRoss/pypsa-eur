@@ -3946,10 +3946,11 @@ n_base=pypsa.Network(networks_folder+r"/base_s_40_lv1.0_3h_2035.nc")
 methanol_merit_order = plot_methanol_merit_order(n_base)
 
 price_curves = plot_cluster_price_duration_curves(n, "ES0 11", max_electricity_price=250, n_base=n_base,
-                                                 save_path=PICTURES_DIR / "PriceDurationCurves_ES0_11.pdf"
+                                                #  save_path=PICTURES_DIR / "PriceDurationCurves_ES0_11.pdf"
                                                     # max_hours=100
                                                     )
 
+methanol_cost_breakdown = plot_cheapest_methanol_cost_breakdown(n, save_path=PICTURES_DIR / "MethanolCostBreakdown_Iberian.pdf")
 #%%
 
 el_caps_base = plot_electricity_capacities_cluster_vs_outside(n_base, title='Base', country_sep=False,
@@ -4124,17 +4125,25 @@ df = pd.DataFrame(records)
 
 n_base=pypsa.Network(networks_folder+r"/base_s_100_lv1.0_3h_2035.nc")
 
-methanol_merit_order = plot_methanol_merit_order(n_base)
-FT_merit_order = plot_FT_merit_order(n_base)
+n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
 
-n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
-price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
-                                                 save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
-                                                )
-n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.1)  & (df.BOTHcap == 0), "path"].iloc[0]))
-price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
-                                                #  save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
-                                                )
+
+methanol_merit_order = plot_methanol_merit_order(n)
+FT_merit_order = plot_FT_merit_order(n)
+
+methanol_cost_breakdown = plot_cheapest_methanol_cost_breakdown(n, 
+                                                                    # save_path=PICTURES_DIR / "MethanolCostBreakdown_Nordics.pdf"
+                                                                    )
+FT_cost_breakdown = plot_cheapest_FT_cost_breakdown(n)
+
+# n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.0)  & (df.BOTHcap == 0.1), "path"].iloc[0]))
+# price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
+#                                                  save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
+#                                                 )
+# n = pypsa.Network(str(df.loc[(df.CR == 0.3) & (df.BUYcap == 0.0) & (df.SELLcap == 0.1)  & (df.BOTHcap == 0), "path"].iloc[0]))
+# price_curves = plot_cluster_price_duration_curves(n, "DK1 0", max_electricity_price=500, n_base=n_base,
+#                                                 #  save_path=PICTURES_DIR / "PriceDurationCurves_DK1_0.pdf"
+#                                                 )
 
 #%%
 methanol_merit_order = plot_methanol_merit_order(n)
