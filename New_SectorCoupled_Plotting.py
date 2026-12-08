@@ -31,6 +31,18 @@ from pypsa.plot import (
 from pypsa.statistics import get_transmission_carriers
 import geopandas as gdp
 from scripts.plot_power_network import load_projection
+import matplotlib as mpl
+from matplotlib import font_manager
+
+# Same font as MultiScenario_BaseSectorCoupled_Plotting.py: Helvetica where
+# installed; otherwise its free clone TeX Gyre Heros, registered here from
+# the user font folder if present.
+for _font_file in (Path.home() / ".local/share/fonts/tex-gyre-heros").glob("*.otf"):
+    font_manager.fontManager.addfont(_font_file)
+_available_fonts = {f.name for f in font_manager.fontManager.ttflist}
+MAP_FONTS = [
+    f for f in ["Helvetica", "Arial", "TeX Gyre Heros"] if f in _available_fonts
+] + ["DejaVu Sans"]
 
 
 label_to_colors = {
@@ -2898,6 +2910,9 @@ def plot_FT_merit_order(n, min_capacity=1):
     return prices
 
 
+# The font family is fixed on each text when it is created, so the whole
+# figure has to be built inside this context.
+@mpl.rc_context({"font.family": MAP_FONTS})
 def plot_cheapest_methanol_cost_breakdown(n, min_capacity_el=1, save_path=None):
     """Stacked bars with the cost breakdown of the average methanol price of
     the cheapest methanol producer inside a renewable cluster and the
@@ -2988,33 +3003,46 @@ def plot_cheapest_methanol_cost_breakdown(n, min_capacity_el=1, save_path=None):
         "Heat": "#E07A5F",
     }
 
-    fig, ax = plt.subplots(figsize=(6 + 1.5 * breakdowns.shape[1], 6))
+    # bars on the left, legend in the panel on the right (as in plot_balance_bars
+    # of MultiScenario_BaseSectorCoupled_Plotting.py)
+    # width follows the number of bars [in]: ~1.6 per bar plus room for the
+    # y label and the price labels, and a fixed narrow panel for the legend
+    bars_w = 1.6 * breakdowns.shape[1] + 1.5
+    legend_w = 1.8
+    fig, (ax, lax) = plt.subplots(
+        1, 2, figsize=(bars_w + legend_w, 6), width_ratios=[bars_w, legend_w]
+    )
     x = np.arange(breakdowns.shape[1])
-    width = 0.4
+    width = 0.5
 
     # stack positive components upwards and negative ones (credits) downwards
     pos_bottom = np.zeros(len(x))
     neg_bottom = np.zeros(len(x))
+    min_label = 0.04 * breakdowns.clip(lower=0).sum().max()
+    shown = []
     for comp in breakdowns.index:
         values = breakdowns.loc[comp].values.astype(float)
         if np.allclose(values, 0):
             continue
+        shown.append(comp)
+        color = component_colors.get(comp, "lightgrey")
         bottom = np.where(values >= 0, pos_bottom, neg_bottom)
-        ax.bar(x, values, width=width, bottom=bottom,
-               color=component_colors.get(comp, "#cccccc"),
-               linewidth=0.5, edgecolor="white", label=comp, zorder=3)
-        # value inside the segment if it is large enough to read
+        ax.bar(x, values, width=width, bottom=bottom, color=color,
+               linewidth=0.2, edgecolor="white", zorder=3)
+        # value inside the segment if it is large enough to read, in black or
+        # white depending on the brightness of the segment
+        rgb = np.array(mcolors.to_rgb(color))
+        text_color = "black" if rgb @ [0.299, 0.587, 0.114] > 0.5 else "white"
         for xi, v, b in zip(x, values, bottom):
-            if abs(v) > 0.04 * breakdowns.clip(lower=0).sum().max():
-                ax.text(xi, b + v / 2, f"{v:.2f}", ha="center", va="center",
-                        fontsize=8, color="black", zorder=4)
+            if abs(v) > min_label:
+                ax.text(xi, b + v / 2, f"{v:.2f}", ha="center", va="center_baseline",
+                        fontsize=7, color=text_color, zorder=4)
         pos_bottom += np.clip(values, 0, None)
         neg_bottom += np.clip(values, None, 0)
 
     # total = average price
     totals = breakdowns.sum()
-    ax.scatter(x, totals.values, marker="D", color="black", s=30, zorder=5,
-               label="Average price")
+    ax.scatter(x, totals.values, marker="D", color="black", s=30, zorder=5)
     for xi, t in zip(x, totals.values):
         ax.text(xi + width / 2 + 0.05, t, f"{t:.2f} €/MWh",
                 va="center", fontsize=9, fontweight="bold")
@@ -3023,14 +3051,36 @@ def plot_cheapest_methanol_cost_breakdown(n, min_capacity_el=1, save_path=None):
     ax.set_xticks(x)
     ax.set_xticklabels(breakdowns.columns)
     ax.set_xlim(-0.6, len(x) - 0.4 + 0.3)
-    ax.set_ylabel("Cost contribution [€/MWh of methanol]")
-    ax.set_title("Cost breakdown of the cheapest methanol producers",
-                 fontsize=13, fontweight="bold", pad=40)
-    ax.grid(axis="y", linestyle=":", alpha=0.6, zorder=0)
-    for spine in ("top", "right"):
-        ax.spines[spine].set_visible(False)
-    ax.legend(loc="lower center", bbox_to_anchor=(0.5, 1.0), ncol=4,
-              frameon=False, fontsize=9)
+    ax.set_ylabel("Cost contribution [€/MWh of methanol]", fontsize=12)
+    # over the whole figure: with few bars it is wider than the bar panel
+    fig.suptitle("Cost breakdown of the cheapest methanol producers", fontsize=15)
+    ax.tick_params(labelsize=10)
+    # horizontal lines behind the bars and a frame around the plot area
+    ax.set_axisbelow(True)
+    ax.grid(False)
+    ax.grid(True, axis="y", color="lightgrey", linewidth=0.5, linestyle="-")
+    ax.set_facecolor("white")
+    ax.spines[:].set(visible=True, color="darkgrey", linewidth=0.8)
+
+    lax.axis("off")
+    lax.legend(
+        [mpatches.Patch(facecolor=component_colors.get(c, "lightgrey"),
+                        edgecolor="white", linewidth=0.2) for c in shown]
+        + [Line2D([], [], marker="D", color="black", linestyle="None", markersize=6)],
+        shown + ["Average price"],
+        title="Cost component",
+        title_fontproperties={"weight": "bold", "size": 10},
+        alignment="left",
+        loc="upper left",
+        bbox_to_anchor=(0, 1),
+        borderaxespad=0,
+        borderpad=0,
+        frameon=False,
+        fontsize=9,
+        handlelength=1.4,
+        handleheight=1.0,
+        handletextpad=0.5,
+    )
     fig.tight_layout()
     if save_path is not None:
         fig.savefig(save_path, bbox_inches="tight")
@@ -4132,7 +4182,7 @@ methanol_merit_order = plot_methanol_merit_order(n)
 FT_merit_order = plot_FT_merit_order(n)
 
 methanol_cost_breakdown = plot_cheapest_methanol_cost_breakdown(n, 
-                                                                    # save_path=PICTURES_DIR / "MethanolCostBreakdown_Nordics.pdf"
+                                                                    save_path=PICTURES_DIR / "MethanolCostBreakdown_Nordics.pdf"
                                                                     )
 FT_cost_breakdown = plot_cheapest_FT_cost_breakdown(n)
 
