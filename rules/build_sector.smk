@@ -1449,6 +1449,7 @@ rule add_industrial_cluster:
         enable=config_provider("industrial_cluster", "enable"),
         cluster_size=config_provider("industrial_cluster", "cluster_size"),
         cost_reduction=config_provider("industrial_cluster", "cost_reduction"),
+        DAC_cost_reduction=config_provider("industrial_cluster", "DAC_cost_reduction"),
         ongrid_buy=config_provider("industrial_cluster", "ongrid_buy"),
         ongrid_sell=config_provider("industrial_cluster", "ongrid_sell"),
         ongrid_both=config_provider("industrial_cluster", "ongrid_both"),

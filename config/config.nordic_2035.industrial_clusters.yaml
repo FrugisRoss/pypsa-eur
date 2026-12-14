@@ -1009,6 +1009,7 @@ industrial_cluster:
   enable: false # whether to add industrial clusters to the network; if false, the network from prepare_sector_network is solved unchanged
   cluster_size: 1000 # MW, target renewable capacity per technology bundled into a cluster at each node
   cost_reduction: 0.5 # fraction of capital cost reduction applied to cluster equipment (batteries, generators)
+  DAC_cost_reduction: 0 # fraction of capital cost reduction applied to the cluster DAC
   ongrid_buy: false # whether the cluster is connected to the main electricity grid TO BUY
   ongrid_sell: false # whether the cluster is connected to the main electricity grid TO SELL
   ongrid_both: false # whether the cluster is connected to the main electricity grid TO BUY AND SELL

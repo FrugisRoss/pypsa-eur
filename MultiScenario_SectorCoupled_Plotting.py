@@ -321,6 +321,25 @@ def ft_fuel_produced_cluster(n) -> float:
     return -p1.multiply(weights, axis=0).sum().sum() / 1e6
 
 
+def methanol_produced_cluster_share(n) -> float:
+    """
+    Share of methanol produced inside the industrial clusters [%] for a single
+    loaded network: the methanol delivered to the 'EU methanol' bus by the
+    'methanol renewable cluster' links (-p1) divided by the methanol leaving
+    the 'EU methanol' bus through the links that have it as bus0 (p0), over
+    all the nodes and over all the snapshots (weighted by snapshot_weightings).
+    """
+    weights = n.snapshot_weightings.generators
+    p1 = n.links_t.p1.multiply(weights, axis=0)
+    p0 = n.links_t.p0.multiply(weights, axis=0)
+    cluster = -p1.loc[:, p1.columns.str.contains("methanol renewable cluster")].sum().sum()
+    leaving = n.links.index[n.links.bus0 == "EU methanol"]
+    total = p0[p0.columns.intersection(leaving)].sum().sum()
+    if total == 0:
+        return 0.0
+    return cluster / total * 100
+
+
 # Column name -> function computing that column from a single loaded network.
 NETWORK_METRICS = {
     "CO₂ Captured in the Clusters [Mt/a]": co2_captured_cluster,
@@ -331,6 +350,7 @@ NETWORK_METRICS = {
     "Total CO₂ Captured [Mt/a]": co2_captured_total,
     "Share of CO₂ Captured in the Clusters[%]": co2_captured_cluster_share,
     "FT Fuel Produced in the Clusters [TWh/y]": ft_fuel_produced_cluster,
+    "Share of Methanol Produced inside the Cluster [%]": methanol_produced_cluster_share,
 }
 
 
@@ -3416,7 +3436,7 @@ PICTURES_DIR.mkdir(parents=True, exist_ok=True)
 # combined) reuses this in-memory DataFrame instead of reloading networks.
 
 iberian_networks_folder = r"results/Iberic40_2035_industrial_clusters_all3h_newlinkcap/all/networks"
-nordic_networks_folder = r"results/Noridcs100_2035_industrial_clusters_all3h_newlinkcap/all/networks"
+nordic_networks_folder = r"results/Noridcs100_2035_industrial_clusters_all3h_newlinkcap_nn/all/networks"
 
 config_plotting = yaml.safe_load(Path("config/plotting.default.yaml").read_text())
 regions_iberian = gdp.read_file(r'resources/Iberic40_2035_industrial_clusters/all/regions_onshore_base_s_40.geojson').set_index("name")
@@ -3571,7 +3591,7 @@ for axis, fixed, axis_range, axis_title in [
         axis_range=axis_range,
         axis_title=axis_title,
     )
-    fig.savefig(PICTURES_DIR / f"heatmap_{axis}.pdf", bbox_inches="tight")
+    # fig.savefig(PICTURES_DIR / f"heatmap_{axis}.pdf", bbox_inches="tight")
     plt.show()
 
 
@@ -3604,7 +3624,7 @@ for axis, fixed, axis_range, axis_title in [
         axis_range=axis_range,
         axis_title=axis_title,
     )
-    fig.savefig(PICTURES_DIR / f"heatmap_curtailment_{axis}.pdf", bbox_inches="tight")
+    # fig.savefig(PICTURES_DIR / f"heatmap_curtailment_{axis}.pdf", bbox_inches="tight")
     plt.show()
 
 
@@ -3637,7 +3657,7 @@ for axis, fixed, axis_range, axis_title in [
         axis_range=axis_range,
         axis_title=axis_title,
     )
-    fig.savefig(PICTURES_DIR / f"heatmap_co2price_{axis}.pdf", bbox_inches="tight")
+    # fig.savefig(PICTURES_DIR / f"heatmap_co2price_{axis}.pdf", bbox_inches="tight")
     plt.show()
 
 #%%
@@ -3672,6 +3692,38 @@ for axis, fixed, axis_range, axis_title in [
         axis_title=axis_title,
     )
     fig.savefig(PICTURES_DIR / f"heatmap_{axis}_perspectives.pdf", bbox_inches="tight")
+    plt.show()
+
+#%%
+
+VALUE_COLS = [
+    # ("CO₂ Captured in the Clusters [Mt/a]", "Purples"),
+    # ("CO₂ Price [€/ton]", "Reds"),
+    # ("Renewable Capacity in the Clusters [GW]", "Greens"),
+    # ("Share of Curtailment in the Clusters [%]", YELLOWS),
+    ("Share of Methanol Produced inside the Cluster [%]", "Blues")
+]
+
+
+
+for axis, fixed, axis_range, axis_title in [
+    ("BUYcap", {"SELLcap": 0, "BOTHcap": 0}, (0, 1), "Buy Capacity"),
+    ("SELLcap", {"BUYcap": 0, "BOTHcap": 0}, (0, 0.5), "Sell Capacity"),
+    ("BOTHcap", {"BUYcap": 0, "SELLcap": 0}, (0, 0.5), "Bidirectional Capacity"),
+]:
+    fig, axes = plot_heatmap_grid_two_regions(
+        df_all,
+        REGION_IBERIAN,
+        REGION_NORDIC,
+        axis=axis,
+        fixed=fixed,
+        value_cols=VALUE_COLS,
+        title1=REGION_IBERIAN,
+        title2=REGION_NORDIC,
+        cr_range=None,
+        axis_range=axis_range,
+        axis_title=axis_title,
+    )
     plt.show()
 
 #%%
@@ -3942,8 +3994,8 @@ bus_sizes_two_regions = plot_cluster_electricity_balance_maps_two_regions(
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.4, 0, 0.1, 0, "40% Cost Reduction, 10% Sell Grid Cap"),
                 # (0.0, 0, 0.2, 0, "0% Cost Reduction, 20% Sell Grid Cap"),
-                (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
-                (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
+                # (0.3, 0, 0, 0.1, "30% Cost Reduction, 10% Bidirectional Grid Cap"),
+                 (0.1, 0, 0, 0.3, "10% Cost Reduction, 30% Bidirectional Grid Cap"),
                 # (0.2, 0, 0, 0.2, "20% Cost Reduction, 20% Bidirectional Grid Cap"),
 
             ],

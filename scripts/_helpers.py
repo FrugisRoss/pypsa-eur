@@ -833,6 +833,12 @@ def update_config_from_wildcards(config, w, inplace=True):
             if cr_value is not None:
                 config["industrial_cluster"]["cost_reduction"] = cr_value
 
+            # "DACred" (not "DACCR") so that find_opt(opts, "CR") above, which
+            # matches substrings, does not pick up this token
+            _, dac_cr_value = find_opt(opts, "DACred")
+            if dac_cr_value is not None:
+                config["industrial_cluster"]["DAC_cost_reduction"] = dac_cr_value
+
             if "onBUY" in opts:
                 config["industrial_cluster"]["ongrid_buy"] = True
 
